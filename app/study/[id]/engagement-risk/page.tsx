@@ -12,6 +12,7 @@ import {
 } from "@/components/study-engagement-risk-table";
 import type { Database, Tables } from "@/src/types/supabase";
 import { formatDurationFromMinutes } from "@/utils/format-duration";
+import { mapReportQueries } from "@/utils/map-report-queries";
 import { createClient } from "@/utils/supabase/server";
 import {
   getStudyVoteSign,
@@ -289,9 +290,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
   pageSize?: number;
   runQuery: (chunk: string[], from: number, to: number) => Promise<SupabaseQueryResult<TRow>>;
 }): Promise<TRow[]> => {
-  const rows: TRow[] = [];
-
-  const fetchChunk = async (chunk: string[]): Promise<void> => {
+  const fetchChunk = async (chunk: string[]): Promise<TRow[]> => {
     for (let attempt = 1; attempt <= QUERY_RETRY_ATTEMPTS; attempt += 1) {
       try {
         const chunkRows: TRow[] = [];
@@ -313,8 +312,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
           from += pageSize;
         }
 
-        rows.push(...chunkRows);
-        return;
+        return chunkRows;
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown query error";
         const transient = isLikelyTransientFetchError(message);
@@ -327,21 +325,18 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
         const canSplitChunk = transient && chunk.length > MIN_QUERY_CHUNK_SIZE;
         if (canSplitChunk) {
           const midpoint = Math.ceil(chunk.length / 2);
-          await fetchChunk(chunk.slice(0, midpoint));
-          await fetchChunk(chunk.slice(midpoint));
-          return;
+          const left = await fetchChunk(chunk.slice(0, midpoint));
+          const right = await fetchChunk(chunk.slice(midpoint));
+          return [...left, ...right];
         }
 
         throw new Error(`Unable to load ${contextLabel}: ${message}`);
       }
     }
+    throw new Error(`Unable to load ${contextLabel} after retrying.`);
   };
 
-  for (const chunk of chunkArray(ids, QUERY_CHUNK_SIZE)) {
-    await fetchChunk(chunk);
-  }
-
-  return rows;
+  return (await mapReportQueries(chunkArray(ids, QUERY_CHUNK_SIZE), fetchChunk)).flat();
 };
 
 const getStudyLabel = (study: StudySummary) => {
@@ -405,31 +400,21 @@ const computeMedian = (values: number[]) => {
   return (sorted[midpoint - 1] + sorted[midpoint]) / 2;
 };
 
-const getRobustZScore = (value: number, population: number[]) => {
-  if (population.length < 3) {
-    return 0;
-  }
-
-  const median = computeMedian(population);
+const getRobustZScore = (population: number[]) => {
+  const median = population.length < 3 ? null : computeMedian(population);
   if (median === null) {
-    return 0;
+    return () => 0;
   }
 
   const medianAbsoluteDeviation = computeMedian(
     population.map((candidate) => Math.abs(candidate - median)),
   );
   if (medianAbsoluteDeviation === null || medianAbsoluteDeviation <= Number.EPSILON) {
-    return 0;
+    return () => 0;
   }
 
-  return (ROBUST_Z_SCORE_SCALE * (value - median)) / medianAbsoluteDeviation;
+  return (value: number) => (ROBUST_Z_SCORE_SCALE * (value - median)) / medianAbsoluteDeviation;
 };
-
-const getUpperTailRisk = (value: number, population: number[]) =>
-  clamp(getRobustZScore(value, population) / 3);
-
-const getLowerTailRisk = (value: number, population: number[]) =>
-  clamp((-getRobustZScore(value, population)) / 3);
 
 const average = (values: number[]) => {
   if (values.length === 0) {
@@ -775,18 +760,18 @@ const buildStudyEngagementRiskReport = ({
   );
   const polarityPopulation = includedUserSummaries.map((summary) => summary.polarity_gap);
 
+  const scoreMedianGap = getRobustZScore(medianGapPopulation);
+  const scoreReadingPressure = getRobustZScore(charactersPerMinutePopulation);
+  const scoreConsensus = getRobustZScore(consensusPopulation);
+  const scoreSwitchRate = getRobustZScore(switchRatePopulation);
+  const scorePolarity = getRobustZScore(polarityPopulation);
+
   const scoredSummaries = includedUserSummaries.map<ScoredUserMetricSummary>((summary) => {
     const fastGapRisk =
       summary.median_minutes_between_votes === null
         ? 0
-        : getLowerTailRisk(
-            Math.log1p(summary.median_minutes_between_votes),
-            medianGapPopulation,
-          );
-    const readingPressureRisk = getUpperTailRisk(
-      Math.log1p(summary.characters_per_minute),
-      charactersPerMinutePopulation,
-    );
+        : clamp(-scoreMedianGap(Math.log1p(summary.median_minutes_between_votes)) / 3);
+    const readingPressureRisk = clamp(scoreReadingPressure(Math.log1p(summary.characters_per_minute)) / 3);
     const absoluteGapRisk = getAbsoluteGapRisk(summary.median_minutes_between_votes);
     const speedComponent = roundNumber(
       Math.max(average([fastGapRisk, readingPressureRisk]), absoluteGapRisk),
@@ -795,14 +780,14 @@ const buildStudyEngagementRiskReport = ({
       summary.consensus_agreement_rate === null
         ? 0
         : roundNumber(
-            getLowerTailRisk(summary.consensus_agreement_rate, consensusPopulation),
+            clamp(-scoreConsensus(summary.consensus_agreement_rate) / 3),
           );
     const monotonyComponent =
       summary.switch_rate === null
         ? 0
-        : roundNumber(getLowerTailRisk(summary.switch_rate, switchRatePopulation));
+        : roundNumber(clamp(-scoreSwitchRate(summary.switch_rate) / 3));
     const polarityComponent = roundNumber(
-      getUpperTailRisk(summary.polarity_gap, polarityPopulation),
+      clamp(scorePolarity(summary.polarity_gap) / 3),
     );
     const relativeRiskScore = roundNumber(
       100 *
@@ -1002,45 +987,14 @@ export default async function StudyEngagementRiskPage({
           <p className="app-muted text-sm">Study window: {formatStudyWindow(selectedStudy)}</p>
         </header>
 
-        <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <article className="app-card app-stat-card-teal rounded-xl p-4">
-            <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
-              Study Captions
-            </p>
-            <p className="mt-2 text-2xl font-semibold">{report.caption_count.toLocaleString()}</p>
-            <p className="app-muted mt-1 text-xs">
-              {report.total_votes.toLocaleString()} votes scanned
-            </p>
-          </article>
-          <article className="app-card app-stat-card-amber rounded-xl p-4">
-            <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
-              Included Voters
-            </p>
-            <p className="mt-2 text-2xl font-semibold">{report.included_voters.toLocaleString()}</p>
-            <p className="app-muted mt-1 text-xs">
-              {report.excluded_voters.toLocaleString()} below min votes
-            </p>
-          </article>
-          <article className="app-card app-stat-card-rose rounded-xl p-4">
-            <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
-              High Risk Users
-            </p>
-            <p className="mt-2 text-2xl font-semibold">{report.high_risk_users.toLocaleString()}</p>
-            <p className="app-muted mt-1 text-xs">
-              {report.very_fast_voters.toLocaleString()} users at 2s median gap or faster
-            </p>
-          </article>
-          <article className="app-card app-stat-card-sky rounded-xl p-4">
-            <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
-              Study Upvote %
-            </p>
-            <p className="mt-2 text-2xl font-semibold">{formatPercent(report.study_upvote_percentage)}</p>
-            <p className="app-muted mt-1 text-xs">
-              Study median gap{" "}
-              {formatDurationFromMinutes(report.study_median_gap_minutes)}
-            </p>
-          </article>
-        </section>
+        <ReportInterpretation
+          points={[
+            "Risk is a screening signal built from speed, consensus agreement, vote monotony, and polarity; it is not a disciplinary conclusion.",
+            "High-risk counts show how many included users trigger the composite threshold, while the table explains the drivers for each person.",
+            "The minimum-votes setting controls evidence quality: raising it can remove sparse user histories from the risk comparison.",
+            "A cohort-wide rushing warning means fast timing may reflect the study context rather than individual behavior alone.",
+          ]}
+        />
 
         <ReportInsightBars
           title="Risk profile at a glance"
@@ -1056,15 +1010,6 @@ export default async function StudyEngagementRiskPage({
                   ? "bg-amber-500"
                   : "bg-emerald-500",
           }))}
-        />
-
-        <ReportInterpretation
-          points={[
-            "Risk is a screening signal built from speed, consensus agreement, vote monotony, and polarity; it is not a disciplinary conclusion.",
-            "High-risk counts show how many included users trigger the composite threshold, while the table explains the drivers for each person.",
-            "The minimum-votes setting controls evidence quality: raising it can remove sparse user histories from the risk comparison.",
-            "A cohort-wide rushing warning means fast timing may reflect the study context rather than individual behavior alone.",
-          ]}
         />
 
         <section className="grid gap-4 xl:grid-cols-[minmax(0,1.8fr)_minmax(320px,1fr)]">
@@ -1120,6 +1065,46 @@ export default async function StudyEngagementRiskPage({
               )}
             </article>
           </section>
+
+        <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <article className="app-card app-stat-card-teal rounded-xl p-4">
+            <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
+              Study Captions
+            </p>
+            <p className="mt-2 text-2xl font-semibold">{report.caption_count.toLocaleString()}</p>
+            <p className="app-muted mt-1 text-xs">
+              {report.total_votes.toLocaleString()} votes scanned
+            </p>
+          </article>
+          <article className="app-card app-stat-card-amber rounded-xl p-4">
+            <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
+              Included Voters
+            </p>
+            <p className="mt-2 text-2xl font-semibold">{report.included_voters.toLocaleString()}</p>
+            <p className="app-muted mt-1 text-xs">
+              {report.excluded_voters.toLocaleString()} below min votes
+            </p>
+          </article>
+          <article className="app-card app-stat-card-rose rounded-xl p-4">
+            <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
+              High Risk Users
+            </p>
+            <p className="mt-2 text-2xl font-semibold">{report.high_risk_users.toLocaleString()}</p>
+            <p className="app-muted mt-1 text-xs">
+              {report.very_fast_voters.toLocaleString()} users at 2s median gap or faster
+            </p>
+          </article>
+          <article className="app-card app-stat-card-sky rounded-xl p-4">
+            <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
+              Study Upvote %
+            </p>
+            <p className="mt-2 text-2xl font-semibold">{formatPercent(report.study_upvote_percentage)}</p>
+            <p className="app-muted mt-1 text-xs">
+              Study median gap{" "}
+              {formatDurationFromMinutes(report.study_median_gap_minutes)}
+            </p>
+          </article>
+        </section>
 
         {report.user_summaries.length ? (
           <StudyEngagementRiskTable rows={report.user_summaries} />

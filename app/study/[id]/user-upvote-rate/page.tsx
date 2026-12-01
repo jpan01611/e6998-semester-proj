@@ -8,6 +8,7 @@ import { ReportInsightBars } from "@/components/report-insight-bars";
 import { ReportInterpretation } from "@/components/report-interpretation";
 import { StudyUserUpvoteRateTable } from "@/components/study-user-upvote-rate-table";
 import type { Database, Tables } from "@/src/types/supabase";
+import { mapReportQueries } from "@/utils/map-report-queries";
 import { createClient } from "@/utils/supabase/server";
 import {
   isPositiveStudyVote,
@@ -165,9 +166,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
   pageSize?: number;
   runQuery: (chunk: string[], from: number, to: number) => Promise<SupabaseQueryResult<TRow>>;
 }): Promise<TRow[]> => {
-  const rows: TRow[] = [];
-
-  const fetchChunk = async (chunk: string[]): Promise<void> => {
+  const fetchChunk = async (chunk: string[]): Promise<TRow[]> => {
     for (let attempt = 1; attempt <= QUERY_RETRY_ATTEMPTS; attempt += 1) {
       try {
         const chunkRows: TRow[] = [];
@@ -189,8 +188,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
           from += pageSize;
         }
 
-        rows.push(...chunkRows);
-        return;
+        return chunkRows;
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown query error";
         const transient = isLikelyTransientFetchError(message);
@@ -203,21 +201,18 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
         const canSplitChunk = transient && chunk.length > MIN_QUERY_CHUNK_SIZE;
         if (canSplitChunk) {
           const midpoint = Math.ceil(chunk.length / 2);
-          await fetchChunk(chunk.slice(0, midpoint));
-          await fetchChunk(chunk.slice(midpoint));
-          return;
+          const left = await fetchChunk(chunk.slice(0, midpoint));
+          const right = await fetchChunk(chunk.slice(midpoint));
+          return [...left, ...right];
         }
 
         throw new Error(`Unable to load ${contextLabel}: ${message}`);
       }
     }
+    throw new Error(`Unable to load ${contextLabel} after retrying.`);
   };
 
-  for (const chunk of chunkArray(ids, QUERY_CHUNK_SIZE)) {
-    await fetchChunk(chunk);
-  }
-
-  return rows;
+  return (await mapReportQueries(chunkArray(ids, QUERY_CHUNK_SIZE), fetchChunk)).flat();
 };
 
 const getStudyLabel = (study: StudySummary) => {
@@ -496,6 +491,30 @@ export default async function StudyUserUpvoteRatePage({
           ) : null}
         </header>
 
+        <ReportInterpretation
+          points={[
+            "The study upvote rate is the weighted baseline across all recorded votes.",
+            "A user's percentage can be unstable when their total-vote count is small, so read the vote count beside every rate.",
+            "The top-user bars are descriptive, not a ranking of humor ability; users may have seen different caption mixes.",
+            "Use the sortable table to inspect downvotes and median vote time when two users have similar percentages.",
+          ]}
+        />
+
+        <ReportInsightBars
+          title="Top user upvote rates"
+          description="A quick visual read of the five highest user-level upvote percentages."
+          maxValue={1}
+          items={[...report.user_summaries]
+            .sort((left, right) => right.upvote_percentage - left.upvote_percentage)
+            .slice(0, 5)
+            .map((summary) => ({
+              label: summary.user_label,
+              value: summary.upvote_percentage,
+              displayValue: `${formatPercent(summary.upvote_percentage)} (${summary.total_votes.toLocaleString()} votes)`,
+              colorClassName: "bg-rose-500",
+            }))}
+        />
+
         <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <article className="app-card app-stat-card-teal rounded-xl p-4">
             <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
@@ -534,30 +553,6 @@ export default async function StudyUserUpvoteRatePage({
             </p>
           </article>
         </section>
-
-        <ReportInsightBars
-          title="Top user upvote rates"
-          description="A quick visual read of the five highest user-level upvote percentages."
-          maxValue={1}
-          items={[...report.user_summaries]
-            .sort((left, right) => right.upvote_percentage - left.upvote_percentage)
-            .slice(0, 5)
-            .map((summary) => ({
-              label: summary.user_label,
-              value: summary.upvote_percentage,
-              displayValue: `${formatPercent(summary.upvote_percentage)} (${summary.total_votes.toLocaleString()} votes)`,
-              colorClassName: "bg-rose-500",
-            }))}
-        />
-
-        <ReportInterpretation
-          points={[
-            "The study upvote rate is the weighted baseline across all recorded votes.",
-            "A user's percentage can be unstable when their total-vote count is small, so read the vote count beside every rate.",
-            "The top-user bars are descriptive, not a ranking of humor ability; users may have seen different caption mixes.",
-            "Use the sortable table to inspect downvotes and median vote time when two users have similar percentages.",
-          ]}
-        />
 
         <section className="space-y-2">
           <h2 className="text-lg font-semibold">User Breakdown</h2>

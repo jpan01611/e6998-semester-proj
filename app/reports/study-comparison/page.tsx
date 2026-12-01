@@ -10,15 +10,16 @@ import {
   type StudyCaptionVoteEventRow,
   isPositiveStudyVote,
 } from "@/utils/study-vote-events";
+import { mapReportQueries } from "@/utils/map-report-queries";
 import { createClient } from "@/utils/supabase/server";
 
-const QUERY_CHUNK_SIZE = 25;
+const QUERY_CHUNK_SIZE = 120;
 const MIN_QUERY_CHUNK_SIZE = 1;
 const QUERY_RETRY_ATTEMPTS = 3;
 const QUERY_RETRY_BASE_DELAY_MS = 150;
 const QUERY_PAGE_SIZE = 1000;
-const QUERY_CONCURRENCY = 4;
 const MAX_COMPARISON_STUDIES = 52;
+const INVESTIGATE_LIKE_RATE_DELTA = 0.05;
 
 type StudyComparisonSearchParams = Promise<{
   studyA?: string;
@@ -199,9 +200,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
   pageSize?: number;
   runQuery: (chunk: string[], from: number, to: number) => Promise<SupabaseQueryResult<TRow>>;
 }): Promise<TRow[]> => {
-  const rows: TRow[] = [];
-
-  const fetchChunk = async (chunk: string[]): Promise<void> => {
+  const fetchChunk = async (chunk: string[]): Promise<TRow[]> => {
     for (let attempt = 1; attempt <= QUERY_RETRY_ATTEMPTS; attempt += 1) {
       try {
         const chunkRows: TRow[] = [];
@@ -223,8 +222,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
           from += pageSize;
         }
 
-        rows.push(...chunkRows);
-        return;
+        return chunkRows;
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown query error";
         const transient = isLikelyTransientFetchError(message);
@@ -237,22 +235,18 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
         const canSplitChunk = transient && chunk.length > MIN_QUERY_CHUNK_SIZE;
         if (canSplitChunk) {
           const midpoint = Math.ceil(chunk.length / 2);
-          await fetchChunk(chunk.slice(0, midpoint));
-          await fetchChunk(chunk.slice(midpoint));
-          return;
+          const left = await fetchChunk(chunk.slice(0, midpoint));
+          const right = await fetchChunk(chunk.slice(midpoint));
+          return [...left, ...right];
         }
 
         throw new Error(`Unable to load ${contextLabel}: ${message}`);
       }
     }
+    throw new Error(`Unable to load ${contextLabel} after retrying.`);
   };
 
-  const chunks = chunkArray(ids, QUERY_CHUNK_SIZE);
-  for (let index = 0; index < chunks.length; index += QUERY_CONCURRENCY) {
-    await Promise.all(chunks.slice(index, index + QUERY_CONCURRENCY).map(fetchChunk));
-  }
-
-  return rows;
+  return (await mapReportQueries(chunkArray(ids, QUERY_CHUNK_SIZE), fetchChunk)).flat();
 };
 
 const formatPercent = (score: number) => `${(score * 100).toFixed(2)}%`;
@@ -455,6 +449,7 @@ const getVoteSummaryByMappingId = async (
           "study_caption_mapping_id",
           chunk.map((value) => Number.parseInt(value, 10)),
         )
+        .order("id", { ascending: true })
         .range(from, to)) as SupabaseQueryResult<StudyVoteRow>,
   });
 
@@ -477,6 +472,38 @@ const getVoteSummaryByMappingId = async (
   }
 
   return voteSummaryByMappingId;
+};
+
+type ComparisonMetricRow = Database["public"]["Functions"]["lol_report_study_comparison"]["Returns"][number];
+
+const getComparisonMetrics = async (
+  supabase: SupabaseClient<Database>,
+  studyAId: number,
+  studyBId: number,
+): Promise<ComparisonMetricRow[] | null> => {
+  const { data, error } = await supabase.rpc("lol_report_study_comparison", {
+    study_a_id: studyAId,
+    study_b_id: studyBId,
+  });
+
+  // Support databases that have yet to apply the migration.
+  if (error?.code === "PGRST202") return null;
+  if (error) throw new Error(`Unable to calculate study comparison: ${error.message}`);
+  return data;
+};
+
+const toStudyMetric = ({ study_id, ...row }: ComparisonMetricRow, study: StudySummary): StudyMetric => {
+  if (study_id !== study.id) throw new Error("Study comparison returned a mismatched study.");
+
+  return {
+    ...row,
+    study,
+    weighted_score: roundScore(row.weighted_score),
+    average_caption_score: roundScore(row.average_caption_score),
+    median_caption_score: roundScore(row.median_caption_score),
+    votes_per_caption: roundScore(row.votes_per_caption),
+    overlap_ratio: roundScore(row.overlap_ratio),
+  };
 };
 
 const buildStudyMetric = ({
@@ -578,9 +605,17 @@ export default async function StudyComparisonPage({
   const hasExplicitStudyPair = Boolean(params.studyA || params.studyB);
 
   const supabase = await createClient();
-  const studies = await getStudies(supabase);
+  const requestedPair =
+    rawStudyAResult?.isValid && rawStudyBResult?.isValid &&
+    rawStudyAResult.value !== rawStudyBResult.value
+      ? [rawStudyAResult.value, rawStudyBResult.value]
+      : null;
+  const [studies, requestedMetrics] = await Promise.all([
+    getStudies(supabase),
+    requestedPair ? getComparisonMetrics(supabase, requestedPair[0], requestedPair[1]) : null,
+  ]);
   const showInactiveStudies = params.showInactive === "1";
-  const allMappings = hasExplicitStudyPair
+  const allMappings = showInactiveStudies || hasExplicitStudyPair
     ? []
     : await getStudyCaptionMappings(
         supabase,
@@ -646,48 +681,62 @@ export default async function StudyComparisonPage({
 
   if (selectedStudyA && selectedStudyB && selectedStudyA.id !== selectedStudyB.id) {
     const studyIds = [selectedStudyA.id, selectedStudyB.id];
-    const mappings = hasExplicitStudyPair
-      ? await getStudyCaptionMappings(supabase, studyIds)
-      : allMappings.filter((mapping) => studyIds.includes(mapping.study_id));
-    const mappingsByStudyId = new Map<number, StudyCaptionMappingRow[]>();
-    for (const studyId of studyIds) {
-      mappingsByStudyId.set(studyId, []);
-    }
+    const metrics = requestedPair?.[0] === selectedStudyA.id && requestedPair[1] === selectedStudyB.id
+      ? requestedMetrics
+      : await getComparisonMetrics(supabase, selectedStudyA.id, selectedStudyB.id);
 
-    for (const mapping of mappings) {
-      const bucket = mappingsByStudyId.get(mapping.study_id);
-      if (!bucket) {
-        continue;
+    if (metrics) {
+      const rowA = metrics.find((row) => row.study_id === selectedStudyA.id);
+      const rowB = metrics.find((row) => row.study_id === selectedStudyB.id);
+      if (!rowA || !rowB) throw new Error("Study comparison returned incomplete metrics.");
+
+      studyMetricA = toStudyMetric(rowA, selectedStudyA);
+      studyMetricB = toStudyMetric(rowB, selectedStudyB);
+      comparisonDelta = buildComparisonDelta(studyMetricA, studyMetricB, rowA.overlap_caption_count);
+    } else {
+      const mappings = showInactiveStudies || hasExplicitStudyPair
+        ? await getStudyCaptionMappings(supabase, studyIds)
+        : allMappings.filter((mapping) => studyIds.includes(mapping.study_id));
+      const mappingsByStudyId = new Map<number, StudyCaptionMappingRow[]>();
+      for (const studyId of studyIds) {
+        mappingsByStudyId.set(studyId, []);
       }
 
-      bucket.push(mapping);
+      for (const mapping of mappings) {
+        const bucket = mappingsByStudyId.get(mapping.study_id);
+        if (!bucket) {
+          continue;
+        }
+
+        bucket.push(mapping);
+      }
+
+      const mappingsForStudyA = mappingsByStudyId.get(selectedStudyA.id) ?? [];
+      const mappingsForStudyB = mappingsByStudyId.get(selectedStudyB.id) ?? [];
+      const captionIdsForStudyA = new Set(mappingsForStudyA.map((mapping) => mapping.caption_id));
+      const captionIdsForStudyB = new Set(mappingsForStudyB.map((mapping) => mapping.caption_id));
+      const sharedCaptionIds = new Set(
+        [...captionIdsForStudyA].filter((captionId) => captionIdsForStudyB.has(captionId)),
+      );
+      const voteSummaryByMappingId = await getVoteSummaryByMappingId(
+        supabase,
+        mappings.map((mapping) => mapping.id),
+      );
+
+      studyMetricA = buildStudyMetric({
+        study: selectedStudyA,
+        mappings: mappingsForStudyA,
+        sharedCaptionIds,
+        voteSummaryByMappingId,
+      });
+      studyMetricB = buildStudyMetric({
+        study: selectedStudyB,
+        mappings: mappingsForStudyB,
+        sharedCaptionIds,
+        voteSummaryByMappingId,
+      });
+      comparisonDelta = buildComparisonDelta(studyMetricA, studyMetricB, sharedCaptionIds.size);
     }
-
-    const mappingsForStudyA = mappingsByStudyId.get(selectedStudyA.id) ?? [];
-    const mappingsForStudyB = mappingsByStudyId.get(selectedStudyB.id) ?? [];
-    const captionIdsForStudyA = new Set(mappingsForStudyA.map((mapping) => mapping.caption_id));
-    const captionIdsForStudyB = new Set(mappingsForStudyB.map((mapping) => mapping.caption_id));
-    const sharedCaptionIds = new Set(
-      [...captionIdsForStudyA].filter((captionId) => captionIdsForStudyB.has(captionId)),
-    );
-    const voteSummaryByMappingId = await getVoteSummaryByMappingId(
-      supabase,
-      mappings.map((mapping) => mapping.id),
-    );
-
-    studyMetricA = buildStudyMetric({
-      study: selectedStudyA,
-      mappings: mappingsForStudyA,
-      sharedCaptionIds,
-      voteSummaryByMappingId,
-    });
-    studyMetricB = buildStudyMetric({
-      study: selectedStudyB,
-      mappings: mappingsForStudyB,
-      sharedCaptionIds,
-      voteSummaryByMappingId,
-    });
-    comparisonDelta = buildComparisonDelta(studyMetricA, studyMetricB, sharedCaptionIds.size);
   }
 
   const metricComparisonRows =
@@ -815,6 +864,82 @@ export default async function StudyComparisonPage({
           ) : null}
         </header>
 
+        {studyMetricA && studyMetricB && comparisonDelta ? (
+          <AnalystActionCard
+            status={
+              Math.max(studyMetricA.total_votes, studyMetricB.total_votes) < 30
+                ? "wait"
+                : Math.abs(comparisonDelta.weighted_score_delta) >= INVESTIGATE_LIKE_RATE_DELTA
+                  ? "investigate"
+                  : "ready"
+            }
+            finding={
+              Math.max(studyMetricA.total_votes, studyMetricB.total_votes) < 30
+                ? "Both studies have limited recorded vote evidence."
+                : `Study A's like rate is ${formatDeltaPoints(comparisonDelta.weighted_score_delta)} compared with Study B.`
+            }
+            action={
+              Math.max(studyMetricA.total_votes, studyMetricB.total_votes) < 30
+                ? "Wait for more votes, then refresh this pair before making a study-readiness decision."
+                : Math.abs(comparisonDelta.weighted_score_delta) >= INVESTIGATE_LIKE_RATE_DELTA
+                  ? "Review caption overlap, vote volume, and participant coverage; investigate the largest differences before changing study procedures."
+                  : "Use the result only as a directional checkpoint and confirm that caption overlap and vote coverage are acceptable."
+            }
+            caution={
+              "The comparison is descriptive. It does not establish that one study caused a difference or identify why it occurred."
+            }
+          />
+        ) : null}
+
+        <ReportInterpretation
+          title="How to interpret the comparison"
+          points={[
+            "Weighted score is total upvotes divided by total votes, so it reflects the observed vote mix rather than a universal quality score.",
+            "Caption overlap and coverage help explain whether the two studies were evaluating comparable material.",
+            "Large deltas with few votes are exploratory; inspect evidence volume before treating a difference as meaningful.",
+            "The comparison describes association in these study results and does not establish why one study differs from another.",
+          ]}
+        />
+
+        {studyMetricA && studyMetricB && comparisonDelta ? (
+          <section className="app-card space-y-4 rounded-xl p-5">
+            <div>
+              <p className="app-kicker text-xs font-semibold uppercase tracking-[0.2em]">
+                Why are these results different?
+              </p>
+              <h2 className="mt-1 text-lg font-semibold">Compare the evidence behind the like rate</h2>
+              <p className="app-muted mt-2 text-sm">
+                Like rate is the percentage of recorded votes that were positive. This comparison
+                shows the difference in observed responses, while vote and caption counts show how
+                much evidence supports each result.
+              </p>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              {[studyMetricA, studyMetricB].map((metric, index) => (
+                <article key={metric.study.id} className="rounded-lg border border-slate-200/70 p-4 dark:border-slate-700/70">
+                  <p className="app-muted text-xs font-semibold uppercase tracking-wide">
+                    Study {index === 0 ? "A" : "B"}
+                  </p>
+                  <h3 className="mt-1 font-semibold">{getStudyLabel(metric.study)}</h3>
+                  <div className="mt-3 h-3 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-orange-400 to-pink-500"
+                      style={{ width: `${Math.min(100, Math.max(0, metric.weighted_score * 100))}%` }}
+                    />
+                  </div>
+                  <p className="mt-2 text-2xl font-semibold">
+                    {formatPercent(metric.weighted_score)} <span className="text-sm font-normal">like rate</span>
+                  </p>
+                  <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+                    <div><dt className="app-muted">Vote volume</dt><dd className="font-semibold">{metric.total_votes.toLocaleString()} recorded votes</dd></div>
+                    <div><dt className="app-muted">Caption coverage</dt><dd className="font-semibold">{metric.captions_with_votes.toLocaleString()} of {metric.caption_count.toLocaleString()} captions</dd></div>
+                  </dl>
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
         <section className="space-y-2">
           <h2 className="text-lg font-semibold">Report 1: Side-by-Side Metrics</h2>
           {studyMetricA && studyMetricB && comparisonDelta ? (
@@ -856,79 +981,6 @@ export default async function StudyComparisonPage({
             </p>
           )}
         </section>
-
-        {studyMetricA && studyMetricB && comparisonDelta ? (
-          <section className="app-card space-y-4 rounded-xl p-5">
-            <div>
-              <p className="app-kicker text-xs font-semibold uppercase tracking-[0.2em]">
-                Why are these results different?
-              </p>
-              <h2 className="mt-1 text-lg font-semibold">Compare the evidence behind the like rate</h2>
-              <p className="app-muted mt-2 text-sm">
-                Like rate is the percentage of recorded votes that were positive. This comparison
-                shows the difference in observed responses, while vote and caption counts show how
-                much evidence supports each result.
-              </p>
-            </div>
-            <div className="grid gap-3 md:grid-cols-2">
-              {[studyMetricA, studyMetricB].map((metric, index) => (
-                <article key={metric.study.id} className="rounded-lg border border-slate-200/70 p-4 dark:border-slate-700/70">
-                  <p className="app-muted text-xs font-semibold uppercase tracking-wide">
-                    Study {index === 0 ? "A" : "B"}
-                  </p>
-                  <h3 className="mt-1 font-semibold">{getStudyLabel(metric.study)}</h3>
-                  <div className="mt-3 h-3 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-orange-400 to-pink-500"
-                      style={{ width: `${Math.min(100, Math.max(0, metric.weighted_score * 100))}%` }}
-                    />
-                  </div>
-                  <p className="mt-2 text-2xl font-semibold">
-                    {formatPercent(metric.weighted_score)} <span className="text-sm font-normal">like rate</span>
-                  </p>
-                  <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
-                    <div><dt className="app-muted">Participants</dt><dd className="font-semibold">{metric.total_votes.toLocaleString()} recorded votes</dd></div>
-                    <div><dt className="app-muted">Caption coverage</dt><dd className="font-semibold">{metric.captions_with_votes.toLocaleString()} of {metric.caption_count.toLocaleString()} captions</dd></div>
-                  </dl>
-                </article>
-              ))}
-            </div>
-            <AnalystActionCard
-              status={
-                Math.max(studyMetricA.total_votes, studyMetricB.total_votes) < 30
-                  ? "wait"
-                  : Math.abs(comparisonDelta.weighted_score_delta) >= 5
-                    ? "investigate"
-                    : "ready"
-              }
-              finding={
-                Math.max(studyMetricA.total_votes, studyMetricB.total_votes) < 30
-                  ? "Both studies have limited recorded vote evidence."
-                  : `Study A's like rate is ${formatDeltaPoints(comparisonDelta.weighted_score_delta)} compared with Study B.`
-              }
-              action={
-                Math.max(studyMetricA.total_votes, studyMetricB.total_votes) < 30
-                  ? "Wait for more votes, then refresh this pair before making a study-readiness decision."
-                  : Math.abs(comparisonDelta.weighted_score_delta) >= 5
-                    ? "Review caption overlap, vote volume, and participant coverage; investigate the largest differences before changing study procedures."
-                    : "Use the result only as a directional checkpoint and confirm that caption overlap and vote coverage are acceptable."
-              }
-              caution={
-                "The comparison is descriptive. It does not establish that one study caused a difference or identify why it occurred."
-              }
-            />
-          </section>
-        ) : null}
-
-        <ReportInterpretation
-          title="How to interpret the comparison"
-          points={[
-            "Weighted score is total upvotes divided by total votes, so it reflects the observed vote mix rather than a universal quality score.",
-            "Caption overlap and coverage help explain whether the two studies were evaluating comparable material.",
-            "Large deltas with few votes are exploratory; inspect evidence volume before treating a difference as meaningful.",
-            "The comparison describes association in these study results and does not establish why one study differs from another.",
-          ]}
-        />
 
       </section>
     </main>

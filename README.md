@@ -69,6 +69,14 @@ Required Amplify environment variables:
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` or `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 - `NEXT_PUBLIC_GOOGLE_CLIENT_ID`
 
+## Study Comparison database setup
+
+Apply [the Study Comparison migration](supabase/migrations/20261130000000_study_comparison_metrics.sql)
+to the Supabase database used by the app before testing comparison latency.
+The migration adds indexes and a function that computes both studies' vote,
+caption, and overlap metrics in one call under the signed-in user's RLS
+policies. Environments without the function fall back to the paginated queries.
+
 ## Performance test
 
 With the app running locally and an authenticated browser cookie copied from
@@ -79,10 +87,12 @@ $env:TEST_AUTH_COOKIE = "sb-...=..."
 npm run test:comparison-performance
 ```
 
-The test requests `/reports/study-comparison` and fails if the authenticated
-page does not return HTTP 200 or takes 5 seconds or longer. You can override
-the server with `TEST_BASE_URL` and select specific studies with
-`TEST_STUDY_A` and `TEST_STUDY_B`.
+The test requests `/reports/study-comparison` and checks that the authenticated
+page returns HTTP 200 and shows interpretation above the metrics. The full
+response budget is 1 second for explicit pairs and 5 seconds for the default
+landing request. Set `TEST_BASE_URL` to override the server and
+`TEST_STUDY_A` and `TEST_STUDY_B` to pick the starting pair. Set both
+`TEST_NEXT_STUDY_A` and `TEST_NEXT_STUDY_B` to time a different pair in the same run.
 
 Optional:
 

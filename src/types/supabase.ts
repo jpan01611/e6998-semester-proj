@@ -2148,6 +2148,23 @@ export type Database = {
       }
     }
     Functions: {
+      lol_report_study_comparison: {
+        Args: { study_a_id: number; study_b_id: number }
+        Returns: {
+          study_id: number
+          caption_count: number
+          captions_with_votes: number
+          total_votes: number
+          upvotes: number
+          weighted_score: number
+          average_caption_score: number
+          median_caption_score: number
+          votes_per_caption: number
+          overlap_caption_count: number
+          overlap_ratio: number
+          unique_caption_count: number
+        }[]
+      }
       can_access_caption:
         | {
             Args: { target_caption_id: string }

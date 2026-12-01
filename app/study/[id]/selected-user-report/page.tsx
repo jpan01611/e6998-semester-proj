@@ -14,6 +14,7 @@ import {
   type StudyUserUpvoteRateTableRow,
 } from "@/components/study-user-upvote-rate-table";
 import type { Database, Tables } from "@/src/types/supabase";
+import { mapReportQueries } from "@/utils/map-report-queries";
 import { createClient } from "@/utils/supabase/server";
 import {
   isPositiveStudyVote,
@@ -201,9 +202,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
   pageSize?: number;
   runQuery: (chunk: string[], from: number, to: number) => Promise<SupabaseQueryResult<TRow>>;
 }): Promise<TRow[]> => {
-  const rows: TRow[] = [];
-
-  const fetchChunk = async (chunk: string[]): Promise<void> => {
+  const fetchChunk = async (chunk: string[]): Promise<TRow[]> => {
     for (let attempt = 1; attempt <= QUERY_RETRY_ATTEMPTS; attempt += 1) {
       try {
         const chunkRows: TRow[] = [];
@@ -225,8 +224,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
           from += pageSize;
         }
 
-        rows.push(...chunkRows);
-        return;
+        return chunkRows;
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown query error";
         const transient = isLikelyTransientFetchError(message);
@@ -239,21 +237,18 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
         const canSplitChunk = transient && chunk.length > MIN_QUERY_CHUNK_SIZE;
         if (canSplitChunk) {
           const midpoint = Math.ceil(chunk.length / 2);
-          await fetchChunk(chunk.slice(0, midpoint));
-          await fetchChunk(chunk.slice(midpoint));
-          return;
+          const left = await fetchChunk(chunk.slice(0, midpoint));
+          const right = await fetchChunk(chunk.slice(midpoint));
+          return [...left, ...right];
         }
 
         throw new Error(`Unable to load ${contextLabel}: ${message}`);
       }
     }
+    throw new Error(`Unable to load ${contextLabel} after retrying.`);
   };
 
-  for (const chunk of chunkArray(ids, QUERY_CHUNK_SIZE)) {
-    await fetchChunk(chunk);
-  }
-
-  return rows;
+  return (await mapReportQueries(chunkArray(ids, QUERY_CHUNK_SIZE), fetchChunk)).flat();
 };
 
 const getStudyLabel = (study: StudySummary) => {
@@ -471,13 +466,11 @@ export default async function SelectedUserReportPage({
   }
 
   const mappings = await getStudyCaptionMappings(supabase, [requestedStudyId]);
-  const voteRows = await getVotesByStudyCaptionMappingId(
-    supabase,
-    [...new Set(mappings.map((mapping) => mapping.id))],
-  );
   const selectedProfileIds = getUniqueStringValues(params.userId);
-  const uniqueProfileIds = [...new Set([...voteRows.map((vote) => vote.profile_id), ...selectedProfileIds])];
-  const profilesById = await getProfilesById(supabase, uniqueProfileIds);
+  const [voteRows, profilesById] = await Promise.all([
+    getVotesByStudyCaptionMappingId(supabase, [...new Set(mappings.map((mapping) => mapping.id))]),
+    getProfilesById(supabase, selectedProfileIds),
+  ]);
   const report = buildStudyUserUpvoteRateReport({
     study: selectedStudy,
     voteRows,
@@ -600,6 +593,15 @@ export default async function SelectedUserReportPage({
 
         {selectedUserSummaries.length > 0 ? (
           <>
+            <ReportInterpretation
+              points={[
+                "Selected upvote percentage is calculated only from the chosen users' recorded votes.",
+                "The whole-study baseline provides context, but selected users may have seen a different set of captions.",
+                "The percentage-point delta is a difference in observed rates, not proof that the selected group has a different underlying preference.",
+                "Selected vote share shows how much of the study's evidence this group represents; small shares deserve more caution.",
+              ]}
+            />
+
             <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
               <article className="app-card app-stat-card-teal rounded-xl p-4">
                 <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
@@ -653,15 +655,6 @@ export default async function SelectedUserReportPage({
                 </p>
               </article>
             </section>
-
-            <ReportInterpretation
-              points={[
-                "Selected upvote percentage is calculated only from the chosen users' recorded votes.",
-                "The whole-study baseline provides context, but selected users may have seen a different set of captions.",
-                "The percentage-point delta is a difference in observed rates, not proof that the selected group has a different underlying preference.",
-                "Selected vote share shows how much of the study's evidence this group represents; small shares deserve more caution.",
-              ]}
-            />
 
             <section className="space-y-2">
               <h2 className="text-lg font-semibold">Selected User Breakdown</h2>

@@ -9,6 +9,7 @@ import { ReportInterpretation } from "@/components/report-interpretation";
 import { StudyVoteTimingTable } from "@/components/study-vote-timing-table";
 import type { Database, Tables } from "@/src/types/supabase";
 import { formatDurationFromMinutes } from "@/utils/format-duration";
+import { mapReportQueries } from "@/utils/map-report-queries";
 import { createClient } from "@/utils/supabase/server";
 import type { StudyCaptionVoteEventRow } from "@/utils/study-vote-events";
 
@@ -205,9 +206,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
   pageSize?: number;
   runQuery: (chunk: string[], from: number, to: number) => Promise<SupabaseQueryResult<TRow>>;
 }): Promise<TRow[]> => {
-  const rows: TRow[] = [];
-
-  const fetchChunk = async (chunk: string[]): Promise<void> => {
+  const fetchChunk = async (chunk: string[]): Promise<TRow[]> => {
     for (let attempt = 1; attempt <= QUERY_RETRY_ATTEMPTS; attempt += 1) {
       try {
         const chunkRows: TRow[] = [];
@@ -229,8 +228,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
           from += pageSize;
         }
 
-        rows.push(...chunkRows);
-        return;
+        return chunkRows;
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown query error";
         const transient = isLikelyTransientFetchError(message);
@@ -243,21 +241,18 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
         const canSplitChunk = transient && chunk.length > MIN_QUERY_CHUNK_SIZE;
         if (canSplitChunk) {
           const midpoint = Math.ceil(chunk.length / 2);
-          await fetchChunk(chunk.slice(0, midpoint));
-          await fetchChunk(chunk.slice(midpoint));
-          return;
+          const left = await fetchChunk(chunk.slice(0, midpoint));
+          const right = await fetchChunk(chunk.slice(midpoint));
+          return [...left, ...right];
         }
 
         throw new Error(`Unable to load ${contextLabel}: ${message}`);
       }
     }
+    throw new Error(`Unable to load ${contextLabel} after retrying.`);
   };
 
-  for (const chunk of chunkArray(ids, QUERY_CHUNK_SIZE)) {
-    await fetchChunk(chunk);
-  }
-
-  return rows;
+  return (await mapReportQueries(chunkArray(ids, QUERY_CHUNK_SIZE), fetchChunk)).flat();
 };
 
 const getStudyLabel = (study: StudySummary) => {
@@ -634,6 +629,29 @@ export default async function StudyVoteTimingPage({
           ) : null}
         </header>
 
+        <ReportInterpretation
+          points={[
+            "Voting span is the elapsed time between a user's first and last vote in the study, not the time spent on one caption.",
+            "A short span can indicate concentrated participation; it does not automatically mean rushed or low-quality responses.",
+            "The minimum-votes setting determines which user timelines have enough observations to compare.",
+            "Use the table's first and last timestamps to distinguish a short session from a user who participated across multiple study windows.",
+          ]}
+        />
+
+        <ReportInsightBars
+          title="Voting span at a glance"
+          description="The fastest five included users, shown relative to the longest observed voting span."
+          items={[...selectedReport?.user_summaries ?? []]
+            .sort((left, right) => left.voting_span_minutes - right.voting_span_minutes)
+            .slice(0, 5)
+            .map((summary) => ({
+              label: summary.user_label,
+              value: summary.voting_span_minutes,
+              displayValue: formatDurationFromMinutes(summary.voting_span_minutes),
+              colorClassName: "bg-amber-500",
+            }))}
+        />
+
         <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <article className="app-card app-stat-card-teal rounded-xl p-4">
             <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
@@ -676,29 +694,6 @@ export default async function StudyVoteTimingPage({
             </p>
           </article>
         </section>
-
-        <ReportInsightBars
-          title="Voting span at a glance"
-          description="The fastest five included users, shown relative to the longest observed voting span."
-          items={[...selectedReport?.user_summaries ?? []]
-            .sort((left, right) => left.voting_span_minutes - right.voting_span_minutes)
-            .slice(0, 5)
-            .map((summary) => ({
-              label: summary.user_label,
-              value: summary.voting_span_minutes,
-              displayValue: formatDurationFromMinutes(summary.voting_span_minutes),
-              colorClassName: "bg-amber-500",
-            }))}
-        />
-
-        <ReportInterpretation
-          points={[
-            "Voting span is the elapsed time between a user's first and last vote in the study, not the time spent on one caption.",
-            "A short span can indicate concentrated participation; it does not automatically mean rushed or low-quality responses.",
-            "The minimum-votes setting determines which user timelines have enough observations to compare.",
-            "Use the table's first and last timestamps to distinguish a short session from a user who participated across multiple study windows.",
-          ]}
-        />
 
         <section className="space-y-2">
           <h2 className="text-lg font-semibold">User Breakdown</h2>

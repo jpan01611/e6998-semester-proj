@@ -14,6 +14,7 @@ import {
 } from "@/components/study-new-style-report-tables";
 import type { Database, Tables } from "@/src/types/supabase";
 import { formatDurationFromMinutes } from "@/utils/format-duration";
+import { mapReportQueries } from "@/utils/map-report-queries";
 import { createClient } from "@/utils/supabase/server";
 
 const NEW_STYLE_MIN_STUDY_ID = 7;
@@ -242,9 +243,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
   pageSize?: number;
   runQuery: (chunk: string[], from: number, to: number) => Promise<SupabaseQueryResult<TRow>>;
 }): Promise<TRow[]> => {
-  const rows: TRow[] = [];
-
-  const fetchChunk = async (chunk: string[]): Promise<void> => {
+  const fetchChunk = async (chunk: string[]): Promise<TRow[]> => {
     for (let attempt = 1; attempt <= QUERY_RETRY_ATTEMPTS; attempt += 1) {
       try {
         const chunkRows: TRow[] = [];
@@ -266,8 +265,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
           from += pageSize;
         }
 
-        rows.push(...chunkRows);
-        return;
+        return chunkRows;
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown query error";
         const transient = isLikelyTransientFetchError(message);
@@ -280,21 +278,18 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
         const canSplitChunk = transient && chunk.length > MIN_QUERY_CHUNK_SIZE;
         if (canSplitChunk) {
           const midpoint = Math.ceil(chunk.length / 2);
-          await fetchChunk(chunk.slice(0, midpoint));
-          await fetchChunk(chunk.slice(midpoint));
-          return;
+          const left = await fetchChunk(chunk.slice(0, midpoint));
+          const right = await fetchChunk(chunk.slice(midpoint));
+          return [...left, ...right];
         }
 
         throw new Error(`Unable to load ${contextLabel}: ${message}`);
       }
     }
+    throw new Error(`Unable to load ${contextLabel} after retrying.`);
   };
 
-  for (const chunk of chunkArray(ids, QUERY_CHUNK_SIZE)) {
-    await fetchChunk(chunk);
-  }
-
-  return rows;
+  return (await mapReportQueries(chunkArray(ids, QUERY_CHUNK_SIZE), fetchChunk)).flat();
 };
 
 const getStudies = async (supabase: SupabaseClient<Database>): Promise<StudySummary[]> =>
@@ -961,6 +956,15 @@ export default async function NewStyleReportPage({
           ) : null}
         </header>
 
+        <ReportInterpretation
+          points={[
+            "Like rate is the share of seen captions that users explicitly liked; it is not a measure of caption quality by itself.",
+            "Median next-caption time shows typical navigation speed. Very short times can indicate fast scanning, while long times may reflect discussion or hesitation.",
+            "Use the caption and user breakdowns to find whether an overall rate is broad participation or driven by a small number of users or captions.",
+            "The minimum navigation-event filter changes which users appear in the table; it does not change the underlying study activity.",
+          ]}
+        />
+
         <section className="grid gap-3 md:grid-cols-3">
           <article className="app-card app-stat-card-teal rounded-xl p-4">
             <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
@@ -991,15 +995,6 @@ export default async function NewStyleReportPage({
             </p>
           </article>
         </section>
-
-        <ReportInterpretation
-          points={[
-            "Like rate is the share of seen captions that users explicitly liked; it is not a measure of caption quality by itself.",
-            "Median next-caption time shows typical navigation speed. Very short times can indicate fast scanning, while long times may reflect discussion or hesitation.",
-            "Use the caption and user breakdowns to find whether an overall rate is broad participation or driven by a small number of users or captions.",
-            "The minimum navigation-event filter changes which users appear in the table; it does not change the underlying study activity.",
-          ]}
-        />
 
         <section className="space-y-2">
           <div>

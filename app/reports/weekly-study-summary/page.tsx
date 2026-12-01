@@ -10,6 +10,7 @@ import {
   type StudyCaptionVoteEventRow,
   isPositiveStudyVote,
 } from "@/utils/study-vote-events";
+import { mapReportQueries } from "@/utils/map-report-queries";
 import { createClient } from "@/utils/supabase/server";
 
 const DEFAULT_STUDY_LIMIT = 8;
@@ -212,8 +213,9 @@ const getVoteSummaryByMappingId = async (
     return voteSummaryByMappingId;
   }
 
-  await Promise.all(
-    chunkArray(mappingIds, QUERY_CHUNK_SIZE).map(async (chunk) => {
+  await mapReportQueries(
+    chunkArray(mappingIds, QUERY_CHUNK_SIZE),
+    async (chunk) => {
       const voteRows = await fetchRowsWithPagination<StudyVoteRow>({
         contextLabel: "study caption vote events",
         runQuery: async (from, to) =>
@@ -241,7 +243,7 @@ const getVoteSummaryByMappingId = async (
 
         voteSummaryByMappingId.set(vote.study_caption_mapping_id, current);
       }
-    }),
+    },
   );
 
   return voteSummaryByMappingId;

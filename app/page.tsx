@@ -77,30 +77,19 @@ const getStudyActivity = async (
 
 export default async function Home() {
   const supabase = await createClient();
-  const [
-    { data: studies, error: studiesError },
-    { data: newStyleStudies, error: newStyleStudiesError },
-  ] = await Promise.all([
-    supabase.from("studies").select("id, slug, description").order("id", { ascending: false }).limit(DASHBOARD_STUDY_LOOKBACK),
-    supabase
-      .from("studies")
-      .select("id, slug, description")
-      .gte("id", NEW_STYLE_MIN_STUDY_ID)
-      .order("id", { ascending: false })
-      .limit(DASHBOARD_STUDY_LOOKBACK),
-  ]);
+  const { data: studies, error: studiesError } = await supabase
+    .from("studies")
+    .select("id, slug, description")
+    .order("id", { ascending: false })
+    .limit(DASHBOARD_STUDY_LOOKBACK);
 
   if (studiesError) {
     throw new Error(`Unable to load studies: ${studiesError.message}`);
   }
 
-  if (newStyleStudiesError) {
-    throw new Error(`Unable to load new style studies: ${newStyleStudiesError.message}`);
-  }
-
   const latestStudy = studies?.[0] ?? null;
   const latestStudyId = latestStudy?.id ?? null;
-  const latestNewStyleStudy = newStyleStudies?.[0] ?? null;
+  const latestNewStyleStudy = studies?.find((study) => study.id >= NEW_STYLE_MIN_STUDY_ID) ?? null;
   const latestNewStyleStudyId = latestNewStyleStudy?.id ?? null;
   const studyActivityEntries = await Promise.all(
     (studies ?? []).map(async (study) => [study.id, await getStudyActivity(supabase, study.id)] as const),
@@ -138,28 +127,36 @@ export default async function Home() {
 
           <h1 className="mt-6 text-3xl font-semibold">Dashboard</h1>
 
-          <div className="mt-8">
-            <WeeklyStudySummaryCharts
-              data={chartRows}
-              visibleCharts={["engagement"]}
-              showHeader={false}
-            />
-          </div>
-
-          <div className="mt-6">
-            {latestNewStyleStudyId ? (
-              <Link
-                href="/reports/weekly-study-summary"
-                className="app-button app-button-primary mx-auto flex min-h-12 max-w-sm items-center justify-center rounded-xl px-5 py-3 text-center text-xl font-semibold tracking-tight transition sm:text-2xl"
-              >
-                View all graphs
-              </Link>
-            ) : (
-              <span className="app-button mx-auto flex min-h-12 max-w-sm cursor-not-allowed items-center justify-center rounded-xl px-5 py-3 text-center text-xl font-semibold tracking-tight opacity-60 sm:text-2xl">
-                View all graphs
-              </span>
-            )}
-          </div>
+          {latestStudy && latestStudyActivity ? (
+            <div className="mt-3">
+              <AnalystActionCard
+                status={
+                  latestStudyActivity.navigationEvents === 0 && latestStudyActivity.voteEvents === 0
+                    ? "wait"
+                    : latestStudyActivity.voteEvents < 30
+                      ? "investigate"
+                      : "ready"
+                }
+                finding={
+                  latestStudyActivity.navigationEvents === 0 && latestStudyActivity.voteEvents === 0
+                    ? "The latest study has no recorded participant activity."
+                    : latestStudyActivity.voteEvents < 30
+                      ? "Participant activity is present, but recorded vote evidence is limited."
+                      : "The latest study has enough recorded activity for an initial analysis review."
+                }
+                action={
+                  latestStudyActivity.navigationEvents === 0 && latestStudyActivity.voteEvents === 0
+                    ? "Wait for participant activity or confirm that data collection is functioning before reporting readiness."
+                    : latestStudyActivity.voteEvents < 30
+                      ? "Check participation coverage and wait for a larger vote sample before making a final study decision."
+                      : "Review caption coverage, vote mix, and participant-level outliers before marking the study ready."
+                }
+                caution={
+                  "Activity volume does not prove data quality. Check collection failures and unusual participation patterns too."
+                }
+              />
+            </div>
+          ) : null}
 
           {latestStudy && latestStudyActivity ? (
             <section className="app-card mt-3 rounded-xl p-4" aria-live="polite">
@@ -204,36 +201,28 @@ export default async function Home() {
             </section>
           ) : null}
 
-          {latestStudy && latestStudyActivity ? (
-            <div className="mt-3">
-              <AnalystActionCard
-                status={
-                  latestStudyActivity.navigationEvents === 0 && latestStudyActivity.voteEvents === 0
-                    ? "wait"
-                    : latestStudyActivity.voteEvents < 30
-                      ? "investigate"
-                      : "ready"
-                }
-                finding={
-                  latestStudyActivity.navigationEvents === 0 && latestStudyActivity.voteEvents === 0
-                    ? "The latest study has no recorded participant activity."
-                    : latestStudyActivity.voteEvents < 30
-                      ? "Participant activity is present, but recorded vote evidence is limited."
-                      : "The latest study has enough recorded activity for an initial analysis review."
-                }
-                action={
-                  latestStudyActivity.navigationEvents === 0 && latestStudyActivity.voteEvents === 0
-                    ? "Wait for participant activity or confirm that data collection is functioning before reporting readiness."
-                    : latestStudyActivity.voteEvents < 30
-                      ? "Check participation coverage and wait for a larger vote sample before making a final study decision."
-                      : "Review caption coverage, vote mix, and participant-level outliers before marking the study ready."
-                }
-                caution={
-                  "Activity volume does not prove data quality. Check collection failures and unusual participation patterns too."
-                }
-              />
-            </div>
-          ) : null}
+          <div className="mt-8">
+            <WeeklyStudySummaryCharts
+              data={chartRows}
+              visibleCharts={["engagement"]}
+              showHeader={false}
+            />
+          </div>
+
+          <div className="mt-6">
+            {latestNewStyleStudyId ? (
+              <Link
+                href="/reports/weekly-study-summary"
+                className="app-button app-button-primary mx-auto flex min-h-12 max-w-sm items-center justify-center rounded-xl px-5 py-3 text-center text-xl font-semibold tracking-tight transition sm:text-2xl"
+              >
+                View all graphs
+              </Link>
+            ) : (
+              <span className="app-button mx-auto flex min-h-12 max-w-sm cursor-not-allowed items-center justify-center rounded-xl px-5 py-3 text-center text-xl font-semibold tracking-tight opacity-60 sm:text-2xl">
+                View all graphs
+              </span>
+            )}
+          </div>
 
         </section>
       </main>

@@ -17,6 +17,7 @@ import { ReportInsightBars } from "@/components/report-insight-bars";
 import { ReportInterpretation } from "@/components/report-interpretation";
 import type { Database, Tables } from "@/src/types/supabase";
 import { formatDurationFromMinutes } from "@/utils/format-duration";
+import { mapReportQueries } from "@/utils/map-report-queries";
 import { createClient } from "@/utils/supabase/server";
 import {
   getStudyVoteValueLabel,
@@ -265,9 +266,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
   pageSize?: number;
   runQuery: (chunk: string[], from: number, to: number) => Promise<SupabaseQueryResult<TRow>>;
 }): Promise<TRow[]> => {
-  const rows: TRow[] = [];
-
-  const fetchChunk = async (chunk: string[]): Promise<void> => {
+  const fetchChunk = async (chunk: string[]): Promise<TRow[]> => {
     for (let attempt = 1; attempt <= QUERY_RETRY_ATTEMPTS; attempt += 1) {
       try {
         const chunkRows: TRow[] = [];
@@ -289,8 +288,7 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
           from += pageSize;
         }
 
-        rows.push(...chunkRows);
-        return;
+        return chunkRows;
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown query error";
         const transient = isLikelyTransientFetchError(message);
@@ -304,21 +302,18 @@ const fetchRowsWithAdaptiveChunks = async <TRow,>({
         const canSplitChunk = transient && chunk.length > MIN_QUERY_CHUNK_SIZE;
         if (canSplitChunk) {
           const midpoint = Math.ceil(chunk.length / 2);
-          await fetchChunk(chunk.slice(0, midpoint));
-          await fetchChunk(chunk.slice(midpoint));
-          return;
+          const left = await fetchChunk(chunk.slice(0, midpoint));
+          const right = await fetchChunk(chunk.slice(midpoint));
+          return [...left, ...right];
         }
 
         throw new Error(`Unable to load ${contextLabel}: ${message}`);
       }
     }
+    throw new Error(`Unable to load ${contextLabel} after retrying.`);
   };
 
-  for (const chunk of chunkArray(ids, QUERY_CHUNK_SIZE)) {
-    await fetchChunk(chunk);
-  }
-
-  return rows;
+  return (await mapReportQueries(chunkArray(ids, QUERY_CHUNK_SIZE), fetchChunk)).flat();
 };
 
 const computeMedian = (values: number[]) => {
@@ -794,17 +789,19 @@ export default async function StudyDetailPage({ params, searchParams }: StudyDet
 
   const mappings = await getStudyCaptionMappings(supabase, [requestedStudyId]);
   const captionIds = [...new Set(mappings.map((mapping) => mapping.caption_id))];
-  const [captionsById, voteRows] = await Promise.all([
-    getCaptionsById(supabase, captionIds),
+  const [{ captionsById, imagesById }, voteRows] = await Promise.all([
+    getCaptionsById(supabase, captionIds).then(async (captionsById) => {
+      const imagesById = await getImagesById(
+        supabase,
+        [...new Set([...captionsById.values()].map((caption) => caption.image_id))],
+      );
+      return { captionsById, imagesById };
+    }),
     getVotesByStudyCaptionMappingId(
       supabase,
       [...new Set(mappings.map((mapping) => mapping.id))],
     ),
   ]);
-  const imagesById = await getImagesById(
-    supabase,
-    [...new Set([...captionsById.values()].map((caption) => caption.image_id))],
-  );
   const voteTimeFilter = getStudyVoteTimeFilterState({
     voteRows,
     rawMinVoteSeconds: query.minVoteSeconds,
@@ -867,18 +864,33 @@ export default async function StudyDetailPage({ params, searchParams }: StudyDet
             </label>
           </ReportLoadForm>
           <p className="app-muted text-sm">Study window: {formatStudyWindow(selectedStudy)}</p>
-          <StudyDetailVoteTimeFilter
-            distributionRows={voteTimeFilter.vote_time_distribution_rows}
-            availableMinVoteSecond={voteTimeFilter.available_min_vote_second}
-            availableMaxVoteSecond={voteTimeFilter.available_max_vote_second}
-            selectedMinVoteSecond={voteTimeFilter.selected_min_vote_second}
-            selectedMaxVoteSecond={voteTimeFilter.selected_max_vote_second}
-            timedVoteCount={voteTimeFilter.timed_vote_count}
-            filteredVoteCount={voteTimeFilter.filtered_vote_rows.length}
-            untimedVoteCount={voteTimeFilter.untimed_vote_count}
-            hasInvalidSelection={voteTimeFilter.has_invalid_selection}
-          />
         </header>
+
+        <ReportInterpretation
+          points={[
+            "Study upvote rate summarizes all recorded votes; compare it with caption coverage before drawing conclusions.",
+            "Vote mix shows whether the result is concentrated in positive, negative, or unclear responses.",
+            "The vote-time filter recalculates the cards and table using only events inside the selected duration window.",
+            "Median time is resistant to a few unusually slow or fast votes, so it is a better typical-time signal than the maximum.",
+          ]}
+        />
+
+        <ReportInsightBars
+          title="Vote mix at a glance"
+          description="See which responses make up the study before reading the detailed distribution table."
+          maxValue={1}
+          items={report.vote_distribution_rows.map((row) => ({
+            label: row.label,
+            value: row.percentage,
+            displayValue: `${formatPercent(row.percentage)} (${row.count.toLocaleString()})`,
+            colorClassName:
+              row.vote_value === "funny" || row.vote_value === "very funny"
+                ? "bg-emerald-500"
+                : row.vote_value === "didnt get it"
+                  ? "bg-rose-500"
+                  : "bg-cyan-500",
+          }))}
+        />
 
         <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           <article className="app-card app-stat-card-teal rounded-xl p-4">
@@ -936,30 +948,16 @@ export default async function StudyDetailPage({ params, searchParams }: StudyDet
           </article>
         </section>
 
-        <ReportInsightBars
-          title="Vote mix at a glance"
-          description="See which responses make up the study before reading the detailed distribution table."
-          maxValue={1}
-          items={report.vote_distribution_rows.map((row) => ({
-            label: row.label,
-            value: row.percentage,
-            displayValue: `${formatPercent(row.percentage)} (${row.count.toLocaleString()})`,
-            colorClassName:
-              row.vote_value === "funny" || row.vote_value === "very funny"
-                ? "bg-emerald-500"
-                : row.vote_value === "didnt get it"
-                  ? "bg-rose-500"
-                  : "bg-cyan-500",
-          }))}
-        />
-
-        <ReportInterpretation
-          points={[
-            "Study upvote rate summarizes all recorded votes; compare it with caption coverage before drawing conclusions.",
-            "Vote mix shows whether the result is concentrated in positive, negative, or unclear responses.",
-            "The vote-time filter recalculates the cards and table using only events inside the selected duration window.",
-            "Median time is resistant to a few unusually slow or fast votes, so it is a better typical-time signal than the maximum.",
-          ]}
+        <StudyDetailVoteTimeFilter
+          distributionRows={voteTimeFilter.vote_time_distribution_rows}
+          availableMinVoteSecond={voteTimeFilter.available_min_vote_second}
+          availableMaxVoteSecond={voteTimeFilter.available_max_vote_second}
+          selectedMinVoteSecond={voteTimeFilter.selected_min_vote_second}
+          selectedMaxVoteSecond={voteTimeFilter.selected_max_vote_second}
+          timedVoteCount={voteTimeFilter.timed_vote_count}
+          filteredVoteCount={voteTimeFilter.filtered_vote_rows.length}
+          untimedVoteCount={voteTimeFilter.untimed_vote_count}
+          hasInvalidSelection={voteTimeFilter.has_invalid_selection}
         />
 
         <section className="space-y-3">
