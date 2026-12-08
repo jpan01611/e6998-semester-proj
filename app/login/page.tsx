@@ -1,5 +1,4 @@
 import { signInWithGoogleAction } from "@/app/actions/auth";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { getMissingAuthEnvVars } from "@/utils/supabase/env";
 
 type LoginPageProps = {
@@ -12,17 +11,9 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
   const isAuthConfigured = missingEnvVars.length === 0;
 
   return (
-    <main className="page-shell flex min-h-screen items-center justify-center p-6 text-foreground">
+    <main className="page-shell flex flex-1 items-center justify-center p-6 text-foreground">
       <div className="app-panel w-full max-w-md rounded-2xl p-8">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="app-kicker text-xs font-semibold uppercase tracking-[0.24em]">
-              Humor Study Stats
-            </p>
-            <h1 className="mt-3 text-3xl font-semibold">Sign in</h1>
-          </div>
-          <ThemeToggle />
-        </div>
+        <h1 className="text-3xl font-semibold">Sign in</h1>
         <p className="app-muted mt-2 text-sm">
           Sign in with a Google account that has superadmin access.
         </p>

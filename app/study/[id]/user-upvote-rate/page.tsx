@@ -1,4 +1,4 @@
-import { ACTIVE_STUDY_DATE_FILTER } from "@/utils/study-semester";
+import { getParticipatingStudies } from "@/utils/participating-study-catalog";
 import { notFound } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -13,7 +13,6 @@ import { mapReportQueries } from "@/utils/map-report-queries";
 import { getStudyParticipantSummary } from "@/utils/study-participant-summary";
 import { getStudyReportVotes } from "@/utils/study-report-events";
 import { parseStudyId } from "@/utils/study-ids";
-import { includeRequestedReportStudies } from "@/utils/report-study-selection";
 import { createReportClient } from "@/utils/supabase/server";
 import {
   isPositiveStudyVote,
@@ -266,21 +265,6 @@ const getTopUserUpvoteSummary = (summaries: UserUpvoteSummary[]) =>
     return compareStrings(current.user_label, best.user_label) < 0 ? current : best;
   }, null);
 
-const getStudies = async (
-  supabase: SupabaseClient<Database>,
-): Promise<StudySummary[]> =>
-  fetchRowsWithPagination<StudySummary>({
-    contextLabel: "studies",
-    runQuery: async (from, to) =>
-      (await supabase
-        .from("studies")
-        .select(
-          "id, slug, description, start_datetime_utc, end_datetime_utc, created_datetime_utc",
-        ).or(ACTIVE_STUDY_DATE_FILTER)
-        .order("id", { ascending: false })
-        .range(from, to)) as SupabaseQueryResult<StudySummary>,
-  });
-
 const getStudyCaptionMappings = async (
   supabase: SupabaseClient<Database>,
   studyIds: number[],
@@ -415,11 +399,10 @@ export default async function StudyUserUpvoteRatePage({
   }
 
   const supabase = await createReportClient();
-  const [listedStudies, summary] = await Promise.all([
-    getStudies(supabase),
+  const [studies, summary] = await Promise.all([
+    getParticipatingStudies(supabase),
     getStudyParticipantSummary(supabase, requestedStudyId, "upvote"),
   ]);
-  const studies = await includeRequestedReportStudies(supabase, listedStudies, [requestedStudyId], ACTIVE_STUDY_DATE_FILTER);
   const selectedStudy = studies.find((study) => study.id === requestedStudyId);
   if (!selectedStudy) notFound();
 
@@ -453,7 +436,7 @@ export default async function StudyUserUpvoteRatePage({
   const topUserSummary = getTopUserUpvoteSummary(report.user_summaries);
 
   return (
-    <main className="page-shell min-h-screen p-6 text-foreground">
+    <main className="page-shell flex-1 p-6 text-foreground">
       <section className="app-panel mx-auto w-full max-w-7xl space-y-6 rounded-2xl p-6">
         <ReportIdentity />
         <ReportNavigation

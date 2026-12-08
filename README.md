@@ -73,20 +73,23 @@ Required Amplify environment variables:
 
 ## Semester reports
 
-The Dashboard previews the latest Fall 2026 study. Study Detail shows vote,
+The Dashboard previews the latest Fall 2026 study with recorded participation. Study Detail shows vote,
 caption, and participant data for one study. Study Participants combines users
 across the semester, and Past Semesters lists older studies. Fall 2026 runs
-September 1 through December 31 in New York time.
+September 1 through December 31 in New York time. Active reports include any study
+with at least one recorded navigation or vote event, including incomplete participation.
 
 In Study Participants, turn on **Likely cheaters** to review study-level signals.
-One to four flags appear in lemon yellow. Five or more appear in red. Expand a
-participant to see the evidence and the consecutive streak. Undergraduate status
+Flags below 30% of the studies a participant joined appear in lemon yellow.
+Flags at 30% or above appear in red. Expand a participant to see every active
+study with recorded participation, including studies they missed, and compare
+their metrics with study averages. Undergraduate status
 shows Current, Former, Never, or Unknown based on `profiles.undergraduate_status`.
 
 ## Database setup
 
 Apply the SQL files in [supabase/migrations](supabase/migrations) in filename
-order. The latest migration adds the semester-wide participant summary.
+order. The participation catalog migration supplies the active study list for the reports.
 The separate study questionnaire supplies undergraduate status when that field
 is collected and written to Supabase.
 

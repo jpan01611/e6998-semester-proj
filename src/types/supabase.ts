@@ -2151,6 +2151,10 @@ export type Database = {
       }
     }
     Functions: {
+      lol_report_participating_studies: {
+        Args: { semester_end: string; semester_start: string }
+        Returns: Json
+      }
       lol_report_semester_participants: {
         Args: { semester_start: string; semester_end: string }
         Returns: Json

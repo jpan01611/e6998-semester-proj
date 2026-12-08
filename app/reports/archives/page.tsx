@@ -32,7 +32,7 @@ export default async function StudyArchivesPage({ searchParams }: { searchParams
     semesters.set(semester, [...(semesters.get(semester) ?? []), study]);
   }
   return (
-    <main className="page-shell min-h-screen p-6 text-foreground">
+    <main className="page-shell flex-1 p-6 text-foreground">
       <section className="app-panel mx-auto max-w-6xl space-y-5 rounded-2xl p-6">
         <ReportIdentity />
         <ReportNavigation currentStudyId={null} activeHref="/reports/archives" />

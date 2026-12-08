@@ -1,8 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { ReportPagination, useReportPagination } from "@/components/report-pagination";
-import { getParticipantReview, isFlaggedStudy, type ParticipantStudyActivity } from "@/utils/participant-review";
+import {
+  ACROSS_STUDIES_THRESHOLD, getParticipantReview, getStudyParticipantAverages,
+  isFlaggedStudy, type ParticipantStudyActivity,
+} from "@/utils/participant-review";
 
 export type SemesterParticipantData = {
   studies: { id: number; slug: string | null; description: string | null }[];
@@ -16,7 +19,7 @@ export type SemesterParticipantData = {
   }[];
 };
 
-const rate = (liked: number, seen: number) => seen ? `${(100 * liked / seen).toFixed(1)}%` : "—";
+const rate = (value: number | null) => value === null ? "—" : `${value.toFixed(1)}%`;
 const seconds = (ms: number | null) => ms === null ? "—" : `${(ms / 1000).toFixed(2)} s`;
 const median = (values: (number | null)[]) => {
   const sorted = values.filter((value): value is number => value !== null).sort((a, b) => a - b);
@@ -24,7 +27,6 @@ const median = (values: (number | null)[]) => {
   return sorted.length ? (sorted[middle] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2 : null;
 };
 const statuses: Record<string, string> = { current: "Current", former: "Former", never: "Never" };
-const REPEATED_FLAG_MINIMUM = 5;
 const columns = [
   { key: "name", label: "Participant", firstDirection: "asc" },
   { key: "likeRate", label: "Like rate", firstDirection: "desc" },
@@ -45,6 +47,13 @@ export function StudyParticipantsTable({ report }: { report: SemesterParticipant
   const [search, setSearch] = useState("");
   const [reviewOnly, setReviewOnly] = useState(false);
   const [sort, setSort] = useState<{ column: SortColumn; direction: SortDirection } | null>(null);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const studyAverages = useMemo(() => getStudyParticipantAverages(
+    report.participants
+      // The optional meeting fixture adds synthetic profiles to the report.
+      .filter(({ profile_id }) => !profile_id.startsWith("synthetic-meeting-"))
+      .map(({ activity }) => activity),
+  ), [report.participants]);
   const indexed = useMemo(() => {
     const order = report.studies.map((study) => study.id);
     return report.participants.map((participant) => {
@@ -78,9 +87,9 @@ export function StudyParticipantsTable({ report }: { report: SemesterParticipant
     <>
       <p className="app-muted text-sm">
         A study is flagged when like rate is above 95% or below 5% and median time to the next
-        caption is at most one second. Use Likely cheaters to review flags. One to four flagged
-        studies are marked yellow, and five or more are marked red.
-        Expand a participant to review the study sequence before contacting them.
+        caption is at most one second. Turn on Likely cheaters to review flags.
+        Yellow marks flags in fewer than {ACROSS_STUDIES_THRESHOLD}% of studies joined.
+        Red marks flags in {ACROSS_STUDIES_THRESHOLD}% or more.
       </p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="app-muted space-y-1 text-sm">
@@ -119,40 +128,100 @@ export function StudyParticipantsTable({ report }: { report: SemesterParticipant
               ))}
             </tr></thead>
             <tbody>
-              {visibleRows.map((row) => (
-                <tr key={row.profile_id} className={!reviewOnly ? undefined : row.flaggedCount >= REPEATED_FLAG_MINIMUM
-                  ? "bg-red-100 dark:bg-red-950/60"
-                  : "bg-yellow-200 dark:bg-[oklch(57%_0.13_89_/_0.40)]"}>
-                  <td className="min-w-60 px-3 py-2 align-top">
-                    <details>
-                      <summary className="cursor-pointer font-semibold">{row.name}</summary>
-                      {row.email ? <p className="app-muted break-all">{row.email}</p> : null}
-                      <ul className="mt-2 space-y-2">
-                        {report.studies.map((study) => {
-                          const activity = row.byStudy.get(study.id);
-                          return <li key={study.id}>
-                            <span className="font-medium">{study.slug || study.description || `Study ${study.id}`}</span>
-                            <span className="app-muted block">
-                              {activity
-                                ? `${rate(activity.liked, activity.seen)} · ${activity.liked}/${activity.seen} liked · Next ${seconds(activity.median_next_ms)} · Like ${seconds(activity.median_like_ms)}${reviewOnly && isFlaggedStudy(activity) ? " · Flagged" : ""}`
-                                : "No recorded participation"}
-                            </span>
-                          </li>;
-                        })}
-                      </ul>
-                    </details>
-                    {reviewOnly ? (
-                      <p className="mt-1 text-xs font-semibold">
-                        {row.flaggedCount >= REPEATED_FLAG_MINIMUM ? "⚠ Across studies" : "Occasional"} · {row.flaggedCount} flagged · {row.longestStreak} consecutive
-                      </p>
+              {visibleRows.map((row) => {
+                const isExpanded = expanded.has(row.profile_id);
+                const detailId = `participant-studies-${row.profile_id}`;
+                return (
+                  <Fragment key={row.profile_id}>
+                    <tr className={!reviewOnly ? undefined : row.isAcrossStudies
+                      ? "bg-red-100 dark:bg-red-950/60"
+                      : "bg-yellow-200 dark:bg-[oklch(57%_0.13_89_/_0.40)]"}>
+                      <td className="min-w-60 px-3 py-2 align-top">
+                        <button type="button" aria-expanded={isExpanded} aria-controls={isExpanded ? detailId : undefined}
+                          className="text-left font-semibold hover:underline"
+                          onClick={() => setExpanded((current) => {
+                            const next = new Set(current);
+                            if (next.has(row.profile_id)) next.delete(row.profile_id);
+                            else next.add(row.profile_id);
+                            return next;
+                          })}>
+                          <span aria-hidden="true" className="mr-2">{isExpanded ? "▾" : "▸"}</span>
+                          {row.name}
+                        </button>
+                        {reviewOnly ? (
+                          <p className="mt-1 text-xs font-semibold">
+                            {row.isAcrossStudies ? "⚠ Across studies" : "Occasional"}
+                          </p>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-2 align-top">{rate(row.likeRate)}</td>
+                      <td className="px-3 py-2 align-top">{seconds(row.next)}</td>
+                      <td className="px-3 py-2 align-top">{seconds(row.like)}</td>
+                      <td className="px-3 py-2 align-top">{row.undergraduate ?? "Unknown"}</td>
+                    </tr>
+                    {isExpanded ? (
+                      <tr id={detailId}>
+                        <td colSpan={columns.length} className="px-4 py-4">
+                          {reviewOnly ? (
+                            <p className="mb-2 text-sm font-semibold">
+                              {row.flaggedCount} of {row.participatedCount} studies flagged{" "}
+                              ({rate(100 * row.flaggedCount / row.participatedCount)} of studies joined)
+                              {" · "}{row.longestStreak} consecutive
+                            </p>
+                          ) : null}
+                          {row.email ? <p className="app-muted mb-2 break-all">{row.email}</p> : null}
+                          <p className="app-muted mb-3 text-xs">
+                            Study averages give each participant equal weight. Timing averages use participant medians.
+                            A dash means the metric was unavailable.
+                          </p>
+                          <ul className="grid gap-3 xl:grid-cols-2">
+                            {report.studies.map((study) => {
+                              const activity = row.byStudy.get(study.id);
+                              const [averageRate, averageNext, averageLike] = studyAverages.get(study.id) ?? [null, null, null];
+                              const studyName = study.slug || study.description || `Study ${study.id}`;
+                              const metrics = [
+                                ["Like rate", rate(activity?.seen ? 100 * activity.liked / activity.seen : null), rate(averageRate)],
+                                ["Median next", seconds(activity?.median_next_ms ?? null), seconds(averageNext)],
+                                ["Median like", seconds(activity?.median_like_ms ?? null), seconds(averageLike)],
+                              ];
+                              return (
+                                <li key={study.id} className="app-panel rounded-lg p-3">
+                                  <table className="w-full text-left text-sm tabular-nums">
+                                    <caption className="mb-1 break-words text-left font-semibold">
+                                      {studyName}
+                                      {!activity ? (
+                                        <span className="app-muted ml-2 text-xs font-normal">No recorded participation</span>
+                                      ) : reviewOnly && isFlaggedStudy(activity) ? (
+                                        <span className="ml-2 text-xs">Flagged</span>
+                                      ) : null}
+                                    </caption>
+                                    <thead className="app-muted text-xs">
+                                      <tr>
+                                        <th scope="col" className="p-1">Metric</th>
+                                        <th scope="col" className="p-1">Participant</th>
+                                        <th scope="col" className="p-1">Study average</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {metrics.map(([label, participantValue, averageValue]) => (
+                                        <tr key={label}>
+                                          <th scope="row" className="p-1 font-medium">{label}</th>
+                                          <td className="p-1">{participantValue}</td>
+                                          <td className="p-1">{averageValue}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </td>
+                      </tr>
                     ) : null}
-                  </td>
-                  <td className="px-3 py-2 align-top">{row.likeRate === null ? "—" : `${row.likeRate.toFixed(1)}%`}</td>
-                  <td className="px-3 py-2 align-top">{seconds(row.next)}</td>
-                  <td className="px-3 py-2 align-top">{seconds(row.like)}</td>
-                  <td className="px-3 py-2 align-top">{row.undergraduate ?? "Unknown"}</td>
-                </tr>
-              ))}
+                  </Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>

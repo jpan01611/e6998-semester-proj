@@ -2,7 +2,7 @@ import Link from "next/link";
 
 export default function StudyNotFound() {
   return (
-    <main className="page-shell min-h-screen p-6 text-foreground">
+    <main className="page-shell flex-1 p-6 text-foreground">
       <section className="app-panel mx-auto max-w-2xl space-y-4 rounded-2xl p-6">
         <h1 className="text-2xl font-semibold">Study unavailable</h1>
         <p className="app-muted text-sm">

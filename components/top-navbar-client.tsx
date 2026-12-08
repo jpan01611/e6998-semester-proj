@@ -1,19 +1,19 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, Bell, LogOut } from "lucide-react";
+import { Search, Bell, LogIn, LogOut } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AppSwitcher } from "@/components/app-switcher";
 import { signOutAction } from "@/app/actions/auth";
-import type { User } from "@supabase/supabase-js";
 
 interface TopNavbarClientProps {
-  user: User | null;
+  signedIn: boolean;
   siteTitle: string;
 }
 
-export function TopNavbarClient({ user, siteTitle }: TopNavbarClientProps) {
+export function TopNavbarClient({ signedIn, siteTitle }: TopNavbarClientProps) {
   const router = useRouter();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -84,40 +84,36 @@ export function TopNavbarClient({ user, siteTitle }: TopNavbarClientProps) {
     router.push(path);
     setSearchOpen(false);
     setSearchQuery("");
+    setSelectedSearchIndex(0);
   };
 
   return (
-    <div className="relative">
-      <header className="sticky top-0 z-40 w-full border-b border-border bg-background/80 backdrop-blur px-6 py-3 select-none">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
+    <div className="sticky top-0 z-40">
+      <header className="w-full select-none border-b border-border bg-background/80 px-3 py-3 backdrop-blur sm:px-6">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 sm:gap-4">
           {/* Left Side: Branding */}
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-sm font-bold text-white shadow">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-sm font-bold text-white shadow">
               LR
             </div>
-            <span className="text-xs font-semibold uppercase tracking-[0.24em] text-foreground sm:text-sm">
+            <span className="truncate text-xs font-semibold uppercase tracking-wide text-foreground sm:text-sm sm:tracking-[0.24em]">
               {siteTitle}
             </span>
           </div>
 
-          {/* Middle Corner - Search Bar */}
-          <div 
+          <button
+            type="button"
+            aria-label="Search reports"
+            aria-expanded={searchOpen}
             onClick={() => setSearchOpen(true)}
-            className="hidden max-w-xs flex-1 md:block relative mx-4 cursor-pointer hover:opacity-80 transition-opacity"
+            className="flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-muted/40 text-xs text-muted-foreground hover:bg-muted/80 md:mx-4 md:w-auto md:max-w-xs md:flex-1 md:justify-start md:px-3"
           >
-            <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
-              <Search className="h-4 w-4 text-muted-foreground" />
-            </div>
-            <input
-              type="text"
-              placeholder="Search reports (Press ⌘K)"
-              className="h-9 w-full rounded-lg border border-border bg-muted/40 pl-9 pr-3 text-xs focus:outline-none cursor-pointer text-foreground"
-              readOnly
-            />
-          </div>
+            <Search aria-hidden="true" className="h-4 w-4" />
+            <span className="hidden md:inline">Search reports</span>
+          </button>
 
           {/* Right Side: Actions */}
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <ThemeToggle />
             
             <span
@@ -128,6 +124,8 @@ export function TopNavbarClient({ user, siteTitle }: TopNavbarClientProps) {
             {/* Notifications */}
             <div className="relative" ref={notificationsRef}>
               <button
+                aria-label="Notifications"
+                aria-expanded={notificationsOpen}
                 onClick={() => setNotificationsOpen(!notificationsOpen)}
                 className="flex h-9 w-9 items-center justify-center rounded-lg border border-border hover:bg-muted/80 transition-colors relative focus:outline-none text-foreground"
               >
@@ -152,7 +150,7 @@ export function TopNavbarClient({ user, siteTitle }: TopNavbarClientProps) {
             </div>
 
             <AppSwitcher />
-            {user ? (
+            {signedIn ? (
               <>
                 <span
                   aria-hidden="true"
@@ -161,15 +159,24 @@ export function TopNavbarClient({ user, siteTitle }: TopNavbarClientProps) {
                 <form action={signOutAction}>
                   <button
                     type="submit"
-                    className="inline-flex items-center justify-center rounded-lg border border-border/80 bg-secondary px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-secondary-foreground shadow hover:bg-secondary/80 transition"
-                    title="Sign out"
+                    className="inline-flex h-9 w-9 items-center justify-center gap-2 rounded-lg border border-border/80 bg-secondary text-xs font-semibold uppercase tracking-[0.12em] text-secondary-foreground shadow transition hover:bg-secondary/80 sm:w-auto sm:px-3"
+                    aria-label="Sign out"
                   >
-                    <LogOut className="h-4 w-4 mr-2" />
+                    <LogOut aria-hidden="true" className="h-4 w-4" />
                     <span className="hidden sm:inline">Sign out</span>
                   </button>
                 </form>
               </>
-            ) : null}
+            ) : (
+              <Link
+                href="/login"
+                aria-label="Sign in"
+                className="inline-flex h-9 w-9 items-center justify-center gap-2 rounded-lg border border-border/80 bg-secondary text-xs font-semibold uppercase tracking-[0.12em] text-secondary-foreground shadow transition hover:bg-secondary/80 sm:w-auto sm:px-3"
+              >
+                <LogIn aria-hidden="true" className="h-4 w-4" />
+                <span className="hidden sm:inline">Sign in</span>
+              </Link>
+            )}
           </div>
         </div>
       </header>

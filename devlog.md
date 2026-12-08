@@ -80,4 +80,5 @@ been recorded.
 
 - Focused the report on instructors, TAs, and PMs reviewing Fall 2026. Merged Latest Study into Study Detail and added a Past Semesters archive.
 - Added Study Participants with sortable timing, like-rate, and undergraduate status columns. Its review toggle shows per-study flags and streaks, with lemon yellow for one to four flags and red for five or more. Study Detail retains a separate, sortable user table for the selected study.
+- After the professor’s follow-up, active reports hide studies with zero recorded participation and keep studies with partial activity. Expanded participant rows compare individual metrics with study averages. The red warning now starts at 30% of studies the participant joined.
 - Moved report summaries into Supabase, paginated large tables, and added WSL hot refresh. Live performance targets still need authenticated timing.

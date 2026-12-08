@@ -1,5 +1,6 @@
 import { Suspense } from "react";
-import { ACTIVE_STUDY_DATE_FILTER, ARCHIVED_STUDY_DATE_FILTER } from "@/utils/study-semester";
+import { getParticipatingStudies } from "@/utils/participating-study-catalog";
+import { ARCHIVED_STUDY_DATE_FILTER } from "@/utils/study-semester";
 import { notFound } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -510,7 +511,7 @@ const getCaptionText = (content: string | null) => {
   return trimmed;
 };
 
-const getStudies = async (supabase: SupabaseClient<Database>, archived: boolean): Promise<StudySummary[]> =>
+const getArchivedStudies = async (supabase: SupabaseClient<Database>): Promise<StudySummary[]> =>
   fetchRowsWithPagination<StudySummary>({
     contextLabel: "studies",
     runQuery: async (from, to) =>
@@ -518,7 +519,7 @@ const getStudies = async (supabase: SupabaseClient<Database>, archived: boolean)
         .from("studies")
         .select(
           "id, slug, description, start_datetime_utc, end_datetime_utc, created_datetime_utc",
-        ).or(archived ? ARCHIVED_STUDY_DATE_FILTER : ACTIVE_STUDY_DATE_FILTER)
+        ).or(ARCHIVED_STUDY_DATE_FILTER)
         .order("id", { ascending: false })
         .range(from, to)) as SupabaseQueryResult<StudySummary>,
   });
@@ -782,7 +783,7 @@ export default async function StudyDetailPage({ params, searchParams }: StudyDet
   const supabase = await createReportClient();
   const mappingsPromise = getStudyCaptionMappings(supabase, [requestedStudyId]);
   const [listedStudies, { captionIds, captionsById, imagesById }, voteRows] = await Promise.all([
-    getStudies(supabase, archived),
+    archived ? getArchivedStudies(supabase) : getParticipatingStudies(supabase),
     mappingsPromise.then(async (studyMappings) => {
       const captionIds = [...new Set(studyMappings.map((mapping) => mapping.caption_id))];
       const captionsById = await getCaptionsById(supabase, captionIds);
@@ -796,7 +797,9 @@ export default async function StudyDetailPage({ params, searchParams }: StudyDet
       getVotesByStudyCaptionMappingId(supabase, (await mappingsPromise).map((mapping) => mapping.id)),
     ),
   ]);
-  const studies = await includeRequestedReportStudies(supabase, listedStudies, [requestedStudyId], archived ? ARCHIVED_STUDY_DATE_FILTER : ACTIVE_STUDY_DATE_FILTER);
+  const studies = archived
+    ? await includeRequestedReportStudies(supabase, listedStudies, [requestedStudyId], ARCHIVED_STUDY_DATE_FILTER)
+    : listedStudies;
   const selectedStudy = studies.find((study) => study.id === requestedStudyId) ?? null;
   if (selectedStudy === null) {
     notFound();
@@ -820,7 +823,7 @@ export default async function StudyDetailPage({ params, searchParams }: StudyDet
     report.vote_distribution_rows.find((row) => row.vote_value === "didnt get it")?.percentage ?? 0;
 
   return (
-    <main className="page-shell min-h-screen p-6 text-foreground">
+    <main className="page-shell flex-1 p-6 text-foreground">
       <section className="app-panel mx-auto w-full max-w-7xl space-y-6 rounded-2xl p-6">
         <ReportIdentity />
         <ReportNavigation

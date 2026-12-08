@@ -1,4 +1,4 @@
-import { ACTIVE_STUDY_DATE_FILTER } from "@/utils/study-semester";
+import { getParticipatingStudies } from "@/utils/participating-study-catalog";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { ReportNavigation } from "@/components/report-navigation";
@@ -167,24 +167,8 @@ const getChartStudyLabel = (study: StudySummary) => {
   return `S${study.id}`;
 };
 
-const getStudies = async (
-  supabase: SupabaseClient<Database>,
-  limit: number,
-): Promise<StudySummary[]> => {
-  const { data, error } = await supabase
-    .from("studies")
-    .select(
-      "id, slug, description, start_datetime_utc, end_datetime_utc, created_datetime_utc",
-    ).or(ACTIVE_STUDY_DATE_FILTER)
-    .order("id", { ascending: false })
-    .limit(limit);
-
-  if (error) {
-    throw new Error(`Unable to load studies: ${error.message}`);
-  }
-
-  return data;
-};
+const getStudies = async (supabase: SupabaseClient<Database>, limit: number) =>
+  (await getParticipatingStudies(supabase)).slice(0, limit);
 
 const getStudyCaptionMappings = async (
   supabase: SupabaseClient<Database>,
@@ -368,7 +352,7 @@ export default async function WeeklyStudySummaryPage({
   const lowestEvidenceStudy = chartRows.find((row) => row.total_votes < 30) ?? null;
 
   return (
-    <main className="page-shell min-h-screen p-6 text-foreground">
+    <main className="page-shell flex-1 p-6 text-foreground">
       <section className="app-panel mx-auto w-full max-w-7xl space-y-6 rounded-2xl p-6">
         <ReportIdentity />
         <ReportNavigation
@@ -414,7 +398,7 @@ export default async function WeeklyStudySummaryPage({
             ) : null}
             {studies.length === 0 ? (
               <p className="text-sm text-amber-700 dark:text-amber-300">
-                No studies were found in the `studies` table.
+                No studies in the active semester have recorded participation.
               </p>
             ) : null}
           </div>

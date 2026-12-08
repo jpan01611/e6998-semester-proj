@@ -1,5 +1,5 @@
-import { ACTIVE_STUDY_DATE_FILTER, ACTIVE_STUDY_SEMESTER } from "@/utils/study-semester";
-import { TopNavbar } from "@/components/top-navbar";
+import { getParticipatingStudies } from "@/utils/participating-study-catalog";
+import { ACTIVE_STUDY_SEMESTER } from "@/utils/study-semester";
 import { ReportNavigation } from "@/components/report-navigation";
 import { ReportIdentity } from "@/components/report-identity";
 import { AnalystActionCard } from "@/components/analyst-action-card";
@@ -78,15 +78,7 @@ const getStudyActivity = async (
 
 export default async function Home() {
   const supabase = await createReportClient();
-  const { data: studies, error: studiesError } = await supabase
-    .from("studies")
-    .select("id, slug, description").or(ACTIVE_STUDY_DATE_FILTER)
-    .order("id", { ascending: false })
-    .limit(DASHBOARD_STUDY_LOOKBACK);
-
-  if (studiesError) {
-    throw new Error(`Unable to load studies: ${studiesError.message}`);
-  }
+  const studies = (await getParticipatingStudies(supabase)).slice(0, DASHBOARD_STUDY_LOOKBACK);
 
   const latestStudy = studies?.[0] ?? null;
   const latestStudyId = latestStudy?.id ?? null;
@@ -118,116 +110,113 @@ export default async function Home() {
     };
   });
   return (
-    <div className="min-h-screen bg-background flex flex-col">
-      <TopNavbar />
-      <main className="page-shell flex-1 flex items-center justify-center p-6">
-        <section className="app-panel w-full max-w-7xl rounded-2xl p-6 sm:p-8">
-          <ReportIdentity />
+    <main className="page-shell flex-1 flex items-center justify-center p-6">
+      <section className="app-panel w-full max-w-7xl rounded-2xl p-6 sm:p-8">
+        <ReportIdentity />
 
-          <div className="mt-6">
-            <ReportNavigation currentStudyId={latestStudyId} activeHref="/" />
-          </div>
+        <div className="mt-6">
+          <ReportNavigation currentStudyId={latestStudyId} activeHref="/" />
+        </div>
 
-          <h1 className="mt-6 text-3xl font-semibold">Dashboard</h1>
-          <p className="app-muted mt-1 text-sm">{ACTIVE_STUDY_SEMESTER.label}</p>
+        <h1 className="mt-6 text-3xl font-semibold">Dashboard</h1>
+        <p className="app-muted mt-1 text-sm">{ACTIVE_STUDY_SEMESTER.label}</p>
 
-          {latestStudy && latestStudyActivity ? (
-            <div className="mt-3">
-              <AnalystActionCard
-                status={
-                  latestStudyActivity.navigationEvents === 0 && latestStudyActivity.voteEvents === 0
-                    ? "wait"
-                    : latestStudyActivity.voteEvents < 30
-                      ? "investigate"
-                      : "ready"
-                }
-                finding={
-                  latestStudyActivity.navigationEvents === 0 && latestStudyActivity.voteEvents === 0
-                    ? "The latest study has no recorded participant activity."
-                    : latestStudyActivity.voteEvents < 30
-                      ? "Participant activity is present, but recorded vote evidence is limited."
-                      : "The latest study has enough recorded activity for an initial analysis review."
-                }
-                action={
-                  latestStudyActivity.navigationEvents === 0 && latestStudyActivity.voteEvents === 0
-                    ? "Wait for participant activity or confirm that data collection is functioning before reporting readiness."
-                    : latestStudyActivity.voteEvents < 30
-                      ? "Check participation coverage and wait for a larger vote sample before making a final study decision."
-                      : "Review caption coverage, vote mix, and participant-level outliers before marking the study ready."
-                }
-                caution={
-                  "Activity volume does not prove data quality. Check collection failures and unusual participation patterns too."
-                }
-              />
-            </div>
-          ) : null}
-
-          {latestStudy && latestStudyActivity ? (
-            <section className="app-card mt-3 rounded-xl p-4" aria-live="polite">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
-                    Latest study preview
-                  </p>
-                  <h2 className="mt-1 text-lg font-semibold">{getStudyLabel(latestStudy)}</h2>
-                </div>
-                <span
-                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                    latestStudyActivity.navigationEvents > 0 || latestStudyActivity.voteEvents > 0
-                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
-                      : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200"
-                  }`}
-                >
-                  {latestStudyActivity.navigationEvents > 0 || latestStudyActivity.voteEvents > 0
-                    ? "Activity recorded"
-                    : "Awaiting activity"}
-                </span>
-              </div>
-              <p className="app-muted mt-2 text-sm">
-                {latestStudyActivity.navigationEvents > 0 || latestStudyActivity.voteEvents > 0
-                  ? "Participant activity is available for this study."
-                  : "This study has captions, but no participant activity has been recorded yet."}
-              </p>
-              <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                <div><dt className="app-muted">Captions</dt><dd className="mt-1 font-semibold">{latestStudyActivity.captionCount.toLocaleString()}</dd></div>
-                <div><dt className="app-muted">Navigation events</dt><dd className="mt-1 font-semibold">{latestStudyActivity.navigationEvents.toLocaleString()}</dd></div>
-                <div><dt className="app-muted">Votes</dt><dd className="mt-1 font-semibold">{latestStudyActivity.voteEvents.toLocaleString()}</dd></div>
-                <div><dt className="app-muted">Participants</dt><dd className="mt-1 font-semibold">{latestStudyActivity.participantCount.toLocaleString()}</dd></div>
-              </dl>
-              <Link
-                className="app-button mt-4 inline-flex rounded-lg px-3 py-2 text-sm"
-                href={`/study/${latestStudy.id}/study-detail`}
-              >
-                Open study detail
-              </Link>
-            </section>
-          ) : null}
-
-          <div className="mt-8">
-            <WeeklyStudySummaryCharts
-              data={chartRows}
-              visibleCharts={["engagement"]}
-              showHeader={false}
+        {latestStudy && latestStudyActivity ? (
+          <div className="mt-3">
+            <AnalystActionCard
+              status={
+                latestStudyActivity.navigationEvents === 0 && latestStudyActivity.voteEvents === 0
+                  ? "wait"
+                  : latestStudyActivity.voteEvents < 30
+                    ? "investigate"
+                    : "ready"
+              }
+              finding={
+                latestStudyActivity.navigationEvents === 0 && latestStudyActivity.voteEvents === 0
+                  ? "The latest study has no recorded participant activity."
+                  : latestStudyActivity.voteEvents < 30
+                    ? "Participant activity is present, but recorded vote evidence is limited."
+                    : "The latest study has enough recorded activity for an initial analysis review."
+              }
+              action={
+                latestStudyActivity.navigationEvents === 0 && latestStudyActivity.voteEvents === 0
+                  ? "Wait for participant activity or confirm that data collection is functioning before reporting readiness."
+                  : latestStudyActivity.voteEvents < 30
+                    ? "Check participation coverage and wait for a larger vote sample before making a final study decision."
+                    : "Review caption coverage, vote mix, and participant-level outliers before marking the study ready."
+              }
+              caution={
+                "Activity volume does not prove data quality. Check collection failures and unusual participation patterns too."
+              }
             />
           </div>
+        ) : null}
 
-          <div className="mt-6">
-            {latestStudyId ? (
-              <Link
-                href="/reports/weekly-study-summary"
-                className="app-button app-button-primary mx-auto flex min-h-12 max-w-sm items-center justify-center rounded-xl px-5 py-3 text-center text-xl font-semibold tracking-tight transition sm:text-2xl"
+        {latestStudy && latestStudyActivity ? (
+          <section className="app-card mt-3 rounded-xl p-4" aria-live="polite">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
+                  Latest study preview
+                </p>
+                <h2 className="mt-1 text-lg font-semibold">{getStudyLabel(latestStudy)}</h2>
+              </div>
+              <span
+                className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                  latestStudyActivity.navigationEvents > 0 || latestStudyActivity.voteEvents > 0
+                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+                    : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200"
+                }`}
               >
-                View all graphs
-              </Link>
-            ) : (
-              <span className="app-button mx-auto flex min-h-12 max-w-sm cursor-not-allowed items-center justify-center rounded-xl px-5 py-3 text-center text-xl font-semibold tracking-tight opacity-60 sm:text-2xl">
-                View all graphs
+                {latestStudyActivity.navigationEvents > 0 || latestStudyActivity.voteEvents > 0
+                  ? "Activity recorded"
+                  : "Awaiting activity"}
               </span>
-            )}
-          </div>
+            </div>
+            <p className="app-muted mt-2 text-sm">
+              {latestStudyActivity.navigationEvents > 0 || latestStudyActivity.voteEvents > 0
+                ? "Participant activity is available for this study."
+                : "This study has captions, but no participant activity has been recorded yet."}
+            </p>
+            <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+              <div><dt className="app-muted">Captions</dt><dd className="mt-1 font-semibold">{latestStudyActivity.captionCount.toLocaleString()}</dd></div>
+              <div><dt className="app-muted">Navigation events</dt><dd className="mt-1 font-semibold">{latestStudyActivity.navigationEvents.toLocaleString()}</dd></div>
+              <div><dt className="app-muted">Votes</dt><dd className="mt-1 font-semibold">{latestStudyActivity.voteEvents.toLocaleString()}</dd></div>
+              <div><dt className="app-muted">Participants</dt><dd className="mt-1 font-semibold">{latestStudyActivity.participantCount.toLocaleString()}</dd></div>
+            </dl>
+            <Link
+              className="app-button mt-4 inline-flex rounded-lg px-3 py-2 text-sm"
+              href={`/study/${latestStudy.id}/study-detail`}
+            >
+              Open study detail
+            </Link>
+          </section>
+        ) : null}
 
-        </section>
-      </main>
-    </div>
+        <div className="mt-8">
+          <WeeklyStudySummaryCharts
+            data={chartRows}
+            visibleCharts={["engagement"]}
+            showHeader={false}
+          />
+        </div>
+
+        <div className="mt-6">
+          {latestStudyId ? (
+            <Link
+              href="/reports/weekly-study-summary"
+              className="app-button app-button-primary mx-auto flex min-h-12 max-w-sm items-center justify-center rounded-xl px-5 py-3 text-center text-xl font-semibold tracking-tight transition sm:text-2xl"
+            >
+              View all graphs
+            </Link>
+          ) : (
+            <span className="app-button mx-auto flex min-h-12 max-w-sm cursor-not-allowed items-center justify-center rounded-xl px-5 py-3 text-center text-xl font-semibold tracking-tight opacity-60 sm:text-2xl">
+              View all graphs
+            </span>
+          )}
+        </div>
+
+      </section>
+    </main>
   );
 }

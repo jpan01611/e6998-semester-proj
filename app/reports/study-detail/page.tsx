@@ -1,4 +1,4 @@
-import { ACTIVE_STUDY_DATE_FILTER } from "@/utils/study-semester";
+import { getParticipatingStudies } from "@/utils/participating-study-catalog";
 import { redirect } from "next/navigation";
 
 import { parseStudyId } from "@/utils/study-ids";
@@ -70,17 +70,8 @@ export default async function LegacyStudyDetailPage({
   }
 
   const supabase = await createClient();
-  const { data: studies, error } = await supabase
-    .from("studies")
-    .select("id").or(ACTIVE_STUDY_DATE_FILTER)
-    .order("id", { ascending: false })
-    .limit(1);
-
-  if (error) {
-    throw new Error(`Unable to load studies: ${error.message}`);
-  }
-
-  const defaultStudyId = studies?.[0]?.id ?? null;
+  const [latestStudy] = await getParticipatingStudies(supabase);
+  const defaultStudyId = latestStudy?.id ?? null;
   if (defaultStudyId === null) {
     redirect("/");
   }
