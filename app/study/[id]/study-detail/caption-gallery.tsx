@@ -5,8 +5,11 @@ import {
   type ChangeEvent,
   useDeferredValue,
   useId,
+  useMemo,
   useState,
 } from "react";
+
+import { ReportPagination, useReportPagination } from "@/components/report-pagination";
 
 import {
   CAPTION_GALLERY_SORT_OPTIONS,
@@ -28,7 +31,8 @@ export function StudyDetailCaptionGallery({
   const [selectedSort, setSelectedSort] = useState(DEFAULT_CAPTION_GALLERY_SORT);
   const deferredSort = useDeferredValue(selectedSort);
   const sortSelectId = useId();
-  const sortedCaptionRows = sortCaptionRows(captionRows, deferredSort);
+  const sortedCaptionRows = useMemo(() => sortCaptionRows(captionRows, deferredSort), [captionRows, deferredSort]);
+  const { visibleRows, controls } = useReportPagination(sortedCaptionRows, deferredSort);
   const isSorting = selectedSort !== deferredSort;
   const isSortDisabled = captionRows.length < 2;
 
@@ -67,9 +71,10 @@ export function StudyDetailCaptionGallery({
           </label>
         </div>
       </div>
+      <ReportPagination {...controls} />
       <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
         {sortedCaptionRows.length ? (
-          sortedCaptionRows.map((row) => (
+          visibleRows.map((row) => (
             <div key={row.caption_id}>
               <article className="app-card overflow-hidden rounded-xl">
                 {row.image_url ? (

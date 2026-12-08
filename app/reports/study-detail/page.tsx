@@ -1,5 +1,7 @@
+import { ACTIVE_STUDY_DATE_FILTER } from "@/utils/study-semester";
 import { redirect } from "next/navigation";
 
+import { parseStudyId } from "@/utils/study-ids";
 import { createClient } from "@/utils/supabase/server";
 
 type LegacyStudyDetailPageProps = {
@@ -10,19 +12,6 @@ type LegacyStudyDetailPageProps = {
     minVoteMs?: string;
     maxVoteMs?: string;
   }>;
-};
-
-const parseStudyIdParam = (rawValue: string | undefined) => {
-  if (!rawValue) {
-    return null;
-  }
-
-  const parsed = Number.parseInt(rawValue, 10);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    return null;
-  }
-
-  return parsed;
 };
 
 const buildDestination = (
@@ -66,7 +55,7 @@ export default async function LegacyStudyDetailPage({
   searchParams,
 }: LegacyStudyDetailPageProps) {
   const params = await searchParams;
-  const requestedStudyId = parseStudyIdParam(params.studyId);
+  const requestedStudyId = parseStudyId(params.studyId);
 
   if (requestedStudyId !== null) {
     redirect(
@@ -83,7 +72,7 @@ export default async function LegacyStudyDetailPage({
   const supabase = await createClient();
   const { data: studies, error } = await supabase
     .from("studies")
-    .select("id")
+    .select("id").or(ACTIVE_STUDY_DATE_FILTER)
     .order("id", { ascending: false })
     .limit(1);
 

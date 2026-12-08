@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+
+import { ReportPagination, useReportPagination } from "@/components/report-pagination";
 
 import { formatDurationFromMinutes } from "@/utils/format-duration";
 
@@ -177,9 +179,11 @@ export function StudyVoteTimingTable({ rows }: StudyVoteTimingTableProps) {
   const [sortDirection, setSortDirection] =
     useState<SortDirection>(DEFAULT_SORT_DIRECTION);
 
-  const sortedRows = [...rows].sort((left, right) =>
-    compareStudyVoteTimingSummary(left, right, sortBy, sortDirection),
+  const sortedRows = useMemo(
+    () => [...rows].sort((left, right) => compareStudyVoteTimingSummary(left, right, sortBy, sortDirection)),
+    [rows, sortBy, sortDirection],
   );
+  const { visibleRows, controls } = useReportPagination(sortedRows, `${sortBy}:${sortDirection}`);
 
   const handleSort = (column: StudyVoteTimingSortKey) => {
     if (sortBy === column) {
@@ -213,37 +217,40 @@ export function StudyVoteTimingTable({ rows }: StudyVoteTimingTableProps) {
   );
 
   return (
-    <div className="app-table-shell overflow-x-auto rounded-xl">
-      <table className="app-table min-w-full divide-y divide-slate-200/60 text-sm dark:divide-slate-700/60">
-        <thead>
-          <tr>
-            {renderSortableHeader("User", "user_label")}
-            {renderSortableHeader("Email", "email")}
-            {renderSortableHeader("Total votes", "total_votes")}
-            {renderSortableHeader("First vote", "first_vote_at_utc")}
-            {renderSortableHeader("Last vote", "last_vote_at_utc")}
-            {renderSortableHeader("Voting span", "voting_span_minutes")}
-            {renderSortableHeader("Median gap", "median_minutes_between_votes")}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-          {sortedRows.map((row) => (
-            <tr key={row.profile_id}>
-              <td className="px-3 py-2 font-medium">{row.user_label}</td>
-              <td className="px-3 py-2">{row.email ?? "n/a"}</td>
-              <td className="px-3 py-2">{row.total_votes.toLocaleString()}</td>
-              <td className="px-3 py-2">{formatVoteTimestamp(row.first_vote_at_utc)}</td>
-              <td className="px-3 py-2">{formatVoteTimestamp(row.last_vote_at_utc)}</td>
-              <td className="px-3 py-2">
-                {formatDurationFromMinutes(row.voting_span_minutes)}
-              </td>
-              <td className="px-3 py-2">
-                {formatDurationFromMinutes(row.median_minutes_between_votes)}
-              </td>
+    <>
+      <ReportPagination {...controls} />
+      <div className="app-table-shell overflow-x-auto rounded-xl">
+        <table className="app-table min-w-full divide-y divide-slate-200/60 text-sm dark:divide-slate-700/60">
+          <thead>
+            <tr>
+              {renderSortableHeader("User", "user_label")}
+              {renderSortableHeader("Email", "email")}
+              {renderSortableHeader("Total votes", "total_votes")}
+              {renderSortableHeader("First vote", "first_vote_at_utc")}
+              {renderSortableHeader("Last vote", "last_vote_at_utc")}
+              {renderSortableHeader("Voting span", "voting_span_minutes")}
+              {renderSortableHeader("Median gap", "median_minutes_between_votes")}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+            {visibleRows.map((row) => (
+              <tr key={row.profile_id}>
+                <td className="px-3 py-2 font-medium">{row.user_label}</td>
+                <td className="px-3 py-2">{row.email ?? "n/a"}</td>
+                <td className="px-3 py-2">{row.total_votes.toLocaleString()}</td>
+                <td className="px-3 py-2">{formatVoteTimestamp(row.first_vote_at_utc)}</td>
+                <td className="px-3 py-2">{formatVoteTimestamp(row.last_vote_at_utc)}</td>
+                <td className="px-3 py-2">
+                  {formatDurationFromMinutes(row.voting_span_minutes)}
+                </td>
+                <td className="px-3 py-2">
+                  {formatDurationFromMinutes(row.median_minutes_between_votes)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

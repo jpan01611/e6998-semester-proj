@@ -1,10 +1,7 @@
-import { createClient } from "@/utils/supabase/server";
+import { getCurrentReportUser } from "@/utils/supabase/server";
 
 export async function ReportIdentity() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getCurrentReportUser();
 
   return (
     <div>

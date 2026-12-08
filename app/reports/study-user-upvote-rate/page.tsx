@@ -1,5 +1,7 @@
+import { ACTIVE_STUDY_DATE_FILTER } from "@/utils/study-semester";
 import { redirect } from "next/navigation";
 
+import { parseStudyId } from "@/utils/study-ids";
 import { createClient } from "@/utils/supabase/server";
 
 type LegacyStudyUserUpvoteRatePageProps = {
@@ -8,26 +10,13 @@ type LegacyStudyUserUpvoteRatePageProps = {
   }>;
 };
 
-const parseStudyIdParam = (rawValue: string | undefined) => {
-  if (!rawValue) {
-    return null;
-  }
-
-  const parsed = Number.parseInt(rawValue, 10);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    return null;
-  }
-
-  return parsed;
-};
-
 export const dynamic = "force-dynamic";
 
 export default async function LegacyStudyUserUpvoteRatePage({
   searchParams,
 }: LegacyStudyUserUpvoteRatePageProps) {
   const params = await searchParams;
-  const requestedStudyId = parseStudyIdParam(params.studyId);
+  const requestedStudyId = parseStudyId(params.studyId);
 
   if (requestedStudyId !== null) {
     redirect(`/study/${requestedStudyId}/user-upvote-rate`);
@@ -36,7 +25,7 @@ export default async function LegacyStudyUserUpvoteRatePage({
   const supabase = await createClient();
   const { data: studies, error } = await supabase
     .from("studies")
-    .select("id")
+    .select("id").or(ACTIVE_STUDY_DATE_FILTER)
     .order("id", { ascending: false })
     .limit(1);
 

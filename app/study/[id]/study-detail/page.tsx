@@ -1,6 +1,9 @@
+import { Suspense } from "react";
+import { ACTIVE_STUDY_DATE_FILTER, ARCHIVED_STUDY_DATE_FILTER } from "@/utils/study-semester";
 import { notFound } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { StudyInterfaceOverview, StudyInterfaceUsers } from "@/components/study-interface-overview";
 import { StudyDetailCaptionGallery } from "./caption-gallery";
 import { StudyDetailVoteTimeFilter } from "./vote-time-filter";
 import {
@@ -18,7 +21,10 @@ import { ReportInterpretation } from "@/components/report-interpretation";
 import type { Database, Tables } from "@/src/types/supabase";
 import { formatDurationFromMinutes } from "@/utils/format-duration";
 import { mapReportQueries } from "@/utils/map-report-queries";
-import { createClient } from "@/utils/supabase/server";
+import { getStudyReportVotes } from "@/utils/study-report-events";
+import { parseStudyId } from "@/utils/study-ids";
+import { includeRequestedReportStudies } from "@/utils/report-study-selection";
+import { createReportClient } from "@/utils/supabase/server";
 import {
   getStudyVoteValueLabel,
   isPositiveStudyVote,
@@ -37,6 +43,7 @@ const VOTE_TIME_BUCKET_SIZE_SECONDS = 5;
 const VOTE_TIME_SLIDER_HEADROOM_SECONDS = VOTE_TIME_BUCKET_SIZE_SECONDS;
 
 type StudyDetailSearchParams = Promise<{
+  archive?: string;
   minVoteSeconds?: string;
   maxVoteSeconds?: string;
   minVoteMs?: string;
@@ -133,15 +140,6 @@ const utcDateTimeFormatter = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
   timeZoneName: "short",
 });
-
-const parseStudyIdParam = (rawValue: string) => {
-  const parsed = Number.parseInt(rawValue, 10);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    return null;
-  }
-
-  return parsed;
-};
 
 const parseOptionalNonNegativeInteger = (
   rawValue: string | undefined,
@@ -512,7 +510,7 @@ const getCaptionText = (content: string | null) => {
   return trimmed;
 };
 
-const getStudies = async (supabase: SupabaseClient<Database>): Promise<StudySummary[]> =>
+const getStudies = async (supabase: SupabaseClient<Database>, archived: boolean): Promise<StudySummary[]> =>
   fetchRowsWithPagination<StudySummary>({
     contextLabel: "studies",
     runQuery: async (from, to) =>
@@ -520,7 +518,7 @@ const getStudies = async (supabase: SupabaseClient<Database>): Promise<StudySumm
         .from("studies")
         .select(
           "id, slug, description, start_datetime_utc, end_datetime_utc, created_datetime_utc",
-        )
+        ).or(archived ? ARCHIVED_STUDY_DATE_FILTER : ACTIVE_STUDY_DATE_FILTER)
         .order("id", { ascending: false })
         .range(from, to)) as SupabaseQueryResult<StudySummary>,
   });
@@ -775,33 +773,35 @@ export const dynamic = "force-dynamic";
 
 export default async function StudyDetailPage({ params, searchParams }: StudyDetailPageProps) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
-  const requestedStudyId = parseStudyIdParam(id);
+  const requestedStudyId = parseStudyId(id);
   if (requestedStudyId === null) {
     notFound();
   }
 
-  const supabase = await createClient();
-  const studies = await getStudies(supabase);
+  const archived = query.archive === "1";
+  const supabase = await createReportClient();
+  const mappingsPromise = getStudyCaptionMappings(supabase, [requestedStudyId]);
+  const [listedStudies, { captionIds, captionsById, imagesById }, voteRows] = await Promise.all([
+    getStudies(supabase, archived),
+    mappingsPromise.then(async (studyMappings) => {
+      const captionIds = [...new Set(studyMappings.map((mapping) => mapping.caption_id))];
+      const captionsById = await getCaptionsById(supabase, captionIds);
+      const imagesById = await getImagesById(
+        supabase,
+        [...new Set([...captionsById.values()].map((caption) => caption.image_id))],
+      );
+      return { captionIds, captionsById, imagesById };
+    }),
+    getStudyReportVotes(supabase, requestedStudyId, async () =>
+      getVotesByStudyCaptionMappingId(supabase, (await mappingsPromise).map((mapping) => mapping.id)),
+    ),
+  ]);
+  const studies = await includeRequestedReportStudies(supabase, listedStudies, [requestedStudyId], archived ? ARCHIVED_STUDY_DATE_FILTER : ACTIVE_STUDY_DATE_FILTER);
   const selectedStudy = studies.find((study) => study.id === requestedStudyId) ?? null;
   if (selectedStudy === null) {
     notFound();
   }
 
-  const mappings = await getStudyCaptionMappings(supabase, [requestedStudyId]);
-  const captionIds = [...new Set(mappings.map((mapping) => mapping.caption_id))];
-  const [{ captionsById, imagesById }, voteRows] = await Promise.all([
-    getCaptionsById(supabase, captionIds).then(async (captionsById) => {
-      const imagesById = await getImagesById(
-        supabase,
-        [...new Set([...captionsById.values()].map((caption) => caption.image_id))],
-      );
-      return { captionsById, imagesById };
-    }),
-    getVotesByStudyCaptionMappingId(
-      supabase,
-      [...new Set(mappings.map((mapping) => mapping.id))],
-    ),
-  ]);
   const voteTimeFilter = getStudyVoteTimeFilterState({
     voteRows,
     rawMinVoteSeconds: query.minVoteSeconds,
@@ -824,8 +824,8 @@ export default async function StudyDetailPage({ params, searchParams }: StudyDet
       <section className="app-panel mx-auto w-full max-w-7xl space-y-6 rounded-2xl p-6">
         <ReportIdentity />
         <ReportNavigation
-          currentStudyId={requestedStudyId}
-          activeHref={`/study/${requestedStudyId}/study-detail`}
+          currentStudyId={archived ? null : requestedStudyId}
+          activeHref={archived ? "/reports/archives" : `/study/${requestedStudyId}/study-detail`}
         />
         <header className="space-y-2">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -994,7 +994,13 @@ export default async function StudyDetailPage({ params, searchParams }: StudyDet
           </div>
         </section>
 
+        <Suspense fallback={null}>
+          <StudyInterfaceOverview studyId={requestedStudyId} />
+        </Suspense>
         <StudyDetailCaptionGallery captionRows={report.caption_rows} />
+        <Suspense fallback={<p className="app-muted text-sm">Loading user breakdown…</p>}>
+          <StudyInterfaceUsers studyId={requestedStudyId} />
+        </Suspense>
       </section>
     </main>
   );

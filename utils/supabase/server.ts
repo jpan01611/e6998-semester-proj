@@ -4,6 +4,7 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { getSupabaseAuthCookieOptions } from "@/utils/supabase/authCookies";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
+import { cache } from "react";
 
 import type { Database } from "@/src/types/supabase";
 import { getSupabasePublicEnv } from "@/utils/supabase/env";
@@ -30,3 +31,15 @@ export const createClient = async (): Promise<SupabaseClient<Database>> => {
     },
   }) as SupabaseClient<Database>;
 };
+
+export const getCurrentReportUser = cache(async () => {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  return user;
+});
+
+export function createReportClient() {
+  // Start the request-scoped identity lookup while the report fetches its own data.
+  void getCurrentReportUser().catch(() => {});
+  return createClient();
+}

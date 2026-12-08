@@ -1324,6 +1324,7 @@ export type Database = {
           is_superadmin: boolean
           last_name: string | null
           modified_datetime_utc: string | null
+          undergraduate_status: string | null
         }
         Insert: {
           created_datetime_utc?: string | null
@@ -1335,6 +1336,7 @@ export type Database = {
           is_superadmin?: boolean
           last_name?: string | null
           modified_datetime_utc?: string | null
+          undergraduate_status?: string | null
         }
         Update: {
           created_datetime_utc?: string | null
@@ -1346,6 +1348,7 @@ export type Database = {
           is_superadmin?: boolean
           last_name?: string | null
           modified_datetime_utc?: string | null
+          undergraduate_status?: string | null
         }
         Relationships: []
       }
@@ -2148,6 +2151,38 @@ export type Database = {
       }
     }
     Functions: {
+      lol_report_semester_participants: {
+        Args: { semester_start: string; semester_end: string }
+        Returns: Json
+      }
+      lol_report_latest_study_summary: {
+        Args: { report_study_id: number }
+        Returns: Json
+      }
+      lol_report_participant_summary: {
+        Args: { report_study_id: number; report_kind: string; selected_profile_ids: string[] }
+        Returns: Json
+      }
+      lol_report_active_studies: {
+        Args: { report_study_ids: number[] }
+        Returns: { study_id: number }[]
+      }
+      lol_report_study_events: {
+        Args: { report_study_id: number; include_navigation: boolean }
+        Returns: Json
+      }
+      lol_report_study_overview: {
+        Args: { report_study_ids: number[]; include_navigation: boolean }
+        Returns: {
+          study_id: number
+          mapping_count: number
+          caption_count: number
+          navigation_count: number
+          vote_count: number
+          upvotes: number
+          participant_count: number
+        }[]
+      }
       lol_report_study_comparison: {
         Args: { study_a_id: number; study_b_id: number }
         Returns: {

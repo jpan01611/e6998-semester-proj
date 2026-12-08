@@ -1,3 +1,4 @@
+import { ACTIVE_STUDY_DATE_FILTER } from "@/utils/study-semester";
 import { notFound } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -15,7 +16,11 @@ import {
 } from "@/components/study-user-upvote-rate-table";
 import type { Database, Tables } from "@/src/types/supabase";
 import { mapReportQueries } from "@/utils/map-report-queries";
-import { createClient } from "@/utils/supabase/server";
+import { getStudyParticipantSummary } from "@/utils/study-participant-summary";
+import { getStudyReportVotes } from "@/utils/study-report-events";
+import { parseStudyId } from "@/utils/study-ids";
+import { includeRequestedReportStudies } from "@/utils/report-study-selection";
+import { createReportClient } from "@/utils/supabase/server";
 import {
   isPositiveStudyVote,
   type StudyCaptionVoteEventRow,
@@ -86,15 +91,6 @@ const computeMedian = (values: number[]) => {
   }
 
   return (sortedValues[middleIndex - 1] + sortedValues[middleIndex]) / 2;
-};
-
-const parseStudyIdParam = (rawValue: string) => {
-  const parsed = Number.parseInt(rawValue, 10);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    return null;
-  }
-
-  return parsed;
 };
 
 const getUniqueStringValues = (value: string | string[] | undefined) => {
@@ -298,7 +294,7 @@ const getStudies = async (
         .from("studies")
         .select(
           "id, slug, description, start_datetime_utc, end_datetime_utc, created_datetime_utc",
-        )
+        ).or(ACTIVE_STUDY_DATE_FILTER)
         .order("id", { ascending: false })
         .range(from, to)) as SupabaseQueryResult<StudySummary>,
   });
@@ -453,29 +449,49 @@ export default async function SelectedUserReportPage({
   searchParams,
 }: SelectedUserReportPageProps) {
   const [{ id }, params] = await Promise.all([routeParams, searchParams]);
-  const requestedStudyId = parseStudyIdParam(id);
+  const requestedStudyId = parseStudyId(id);
   if (requestedStudyId === null) {
     notFound();
   }
 
-  const supabase = await createClient();
-  const studies = await getStudies(supabase);
-  const selectedStudy = studies.find((study) => study.id === requestedStudyId) ?? null;
-  if (selectedStudy === null) {
-    notFound();
-  }
-
-  const mappings = await getStudyCaptionMappings(supabase, [requestedStudyId]);
+  const supabase = await createReportClient();
   const selectedProfileIds = getUniqueStringValues(params.userId);
-  const [voteRows, profilesById] = await Promise.all([
-    getVotesByStudyCaptionMappingId(supabase, [...new Set(mappings.map((mapping) => mapping.id))]),
-    getProfilesById(supabase, selectedProfileIds),
+  const [listedStudies, summary] = await Promise.all([
+    getStudies(supabase),
+    getStudyParticipantSummary(supabase, requestedStudyId, "selected", selectedProfileIds),
   ]);
-  const report = buildStudyUserUpvoteRateReport({
-    study: selectedStudy,
-    voteRows,
-    profilesById,
+  const studies = await includeRequestedReportStudies(supabase, listedStudies, [requestedStudyId], ACTIVE_STUDY_DATE_FILTER);
+  const selectedStudy = studies.find((study) => study.id === requestedStudyId);
+  if (!selectedStudy) notFound();
+
+  const getFallbackVotes = async () => getStudyReportVotes(supabase, requestedStudyId, async () => {
+    const mappings = await getStudyCaptionMappings(supabase, [requestedStudyId]);
+    return getVotesByStudyCaptionMappingId(supabase, mappings.map((mapping) => mapping.id));
   });
+  const voteRows = summary ? [] : await getFallbackVotes();
+  const profilesById = summary?.profilesById ??
+    await getProfilesById(supabase, selectedProfileIds);
+  const report: StudyUserUpvoteRateReport = summary ? {
+    study: selectedStudy,
+    total_votes: summary.total_votes,
+    total_upvotes: summary.upvotes,
+    distinct_voters: summary.distinct_voters,
+    weighted_upvote_percentage: summary.total_votes === 0 ? 0 : roundNumber(summary.upvotes / summary.total_votes),
+    median_time_to_vote_minutes: summary.study_median_ms === null ? null : roundNumber(summary.study_median_ms / MS_PER_MINUTE),
+    user_summaries: summary.people.map((person) => {
+      const profile = profilesById.get(person.profile_id);
+      return {
+        profile_id: person.profile_id,
+        user_label: getProfileLabel(person.profile_id, profile),
+        email: profile?.email ?? null,
+        total_votes: person.total_votes,
+        upvotes: person.upvotes,
+        downvotes: person.total_votes - person.upvotes,
+        upvote_percentage: roundNumber(person.upvotes / person.total_votes),
+        median_time_to_vote_minutes: person.median_vote_ms === null ? null : roundNumber(person.median_vote_ms / MS_PER_MINUTE),
+      };
+    }),
+  } : buildStudyUserUpvoteRateReport({ study: selectedStudy, voteRows, profilesById });
 
   const summariesByProfileId = new Map(
     report.user_summaries.map((summary) => [summary.profile_id, summary]),
@@ -527,8 +543,9 @@ export default async function SelectedUserReportPage({
       ? [vote.time_to_vote_ms / MS_PER_MINUTE]
       : [],
   );
-  const selectedMedianTimeToVoteMinutes =
-    selectedVoteTimesMinutes.length === 0
+  const selectedMedianTimeToVoteMinutes = summary
+    ? summary.selected_median_ms === null ? null : roundNumber(summary.selected_median_ms / MS_PER_MINUTE)
+    : selectedVoteTimesMinutes.length === 0
       ? null
       : roundNumber(computeMedian(selectedVoteTimesMinutes) ?? 0);
 

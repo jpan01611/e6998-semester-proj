@@ -18,12 +18,14 @@
 - `app/login/page.tsx`: Google-only login route (public).
 - `app/auth/callback/route.ts`: OAuth callback + `profiles.is_superadmin` gate.
 - `app/reports/study-comparison/page.tsx`: Protected report page that compares two studies (`?studyA=<id>&studyB=<id>`) using caption coverage, vote-derived metrics, overlap counts, and deltas in an on-page comparison table.
-- `app/reports/new-style-report/page.tsx`: Redirect helper that resolves a selected or latest study ID 7+ into the new study interface report route.
+- `app/reports/new-style-report/page.tsx`: Legacy redirect to Study Detail.
 - `app/reports/study-detail/page.tsx`: Redirect helper that resolves a selected or latest study into the study detail route.
+- `app/reports/study-participants/page.tsx`: Protected semester-wide participant review with per-study timing and repeated extreme-rate signals.
+- `app/reports/archives/page.tsx`: Protected past-semester study catalog. Archived detail links use `?archive=1`.
 - `app/study/[id]/engagement-risk/page.tsx`: Protected report page that scores per-user participation risk for a selected study (`/study/<id>/engagement-risk?minVotes=<n>`) using voting speed/read-load, leave-one-out consensus agreement, vote monotony, and polarity extremity.
-- `app/study/[id]/new-style-report/page.tsx`: Protected report page for the newer study interface used by study IDs 7+ (`/study/<id>/new-style-report?minUserNavigationEvents=<n>`), comparing `study_caption_navigation_events` against `study_caption_vote_events` for same-session vote coverage, skip rate, dwell timing, and user/caption breakdowns.
+- `app/study/[id]/new-style-report/page.tsx`: Legacy redirect to the same study in Study Detail.
 - `app/reports/weekly-study-summary/page.tsx`: Protected report page for weekly study analytics from `studies` + caption/vote mappings. Uses lightweight study-level aggregates to chart weighted score, caption volume, vote volume, and votes-per-caption across the loaded study window (`?limit=<n>`).
-- `app/study/[id]/study-detail/page.tsx`: Protected report page that shows basic vote-level detail for one study (`/study/<id>/study-detail`), including overall vote totals, vote distribution, vote timing summary, and caption-level vote coverage.
+- `app/study/[id]/study-detail/page.tsx`: Protected report for one study with vote metrics, interface activity, a caption gallery, and a per-study user table.
 - `app/study/[id]/vote-timing/page.tsx`: Protected report page that shows each user's elapsed first-vote-to-last-vote span for a selected study (`/study/<id>/vote-timing?minVotes=<n>`), with KPI cards and an on-page timing table.
 - `app/study/[id]/user-upvote-rate/page.tsx`: Protected report page that shows per-user upvote percentage for a selected study (`/study/<id>/user-upvote-rate`), sorted by upvote percentage descending with user-level vote counts.
 - `app/study/[id]/selected-user-report/page.tsx`: Protected report page that starts with no selected users and lets you add/remove profiles through a searchable modal to calculate a combined upvote percentage for only the chosen subset (`/study/<id>/selected-user-report?userId=<profile>&userId=<profile>`).
@@ -85,6 +87,7 @@ npm run lint
 
 ## Conventions and reminders
 - Use the shared Supabase client helpers (`createClient`) for server/client contexts instead of instantiating ad hoc.
+- Use `parseStudyId` for report URLs and `includeRequestedReportStudies` when a requested study might fall outside a picker list. Use `/reports/study-detail` to open the latest active study.
 - Update the public route allowlist in `utils/supabase/proxy.ts` whenever adding unauthenticated pages.
 - Tailwind v4 uses CSS-driven tokens; add design tokens in `src/app/globals.css` rather than a config file.
 - Do not crop caption images—render them fully (object-contain) and adjust layout instead of cutting off any part of the image.

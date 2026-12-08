@@ -1,3 +1,4 @@
+import { ACTIVE_STUDY_DATE_FILTER } from "@/utils/study-semester";
 import { notFound } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -10,7 +11,11 @@ import { StudyVoteTimingTable } from "@/components/study-vote-timing-table";
 import type { Database, Tables } from "@/src/types/supabase";
 import { formatDurationFromMinutes } from "@/utils/format-duration";
 import { mapReportQueries } from "@/utils/map-report-queries";
-import { createClient } from "@/utils/supabase/server";
+import { getStudyParticipantSummary } from "@/utils/study-participant-summary";
+import { getStudyReportVotes } from "@/utils/study-report-events";
+import { parseStudyId } from "@/utils/study-ids";
+import { includeRequestedReportStudies } from "@/utils/report-study-selection";
+import { createReportClient } from "@/utils/supabase/server";
 import type { StudyCaptionVoteEventRow } from "@/utils/study-vote-events";
 
 const DEFAULT_MIN_VOTES = 2;
@@ -108,15 +113,6 @@ const parseBoundedInteger = (
   }
 
   return { value: parsed, isValid: true };
-};
-
-const parseStudyIdParam = (rawValue: string) => {
-  const parsed = Number.parseInt(rawValue, 10);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    return null;
-  }
-
-  return parsed;
 };
 
 const wait = (ms: number): Promise<void> =>
@@ -340,7 +336,7 @@ const getStudies = async (
         .from("studies")
         .select(
           "id, slug, description, start_datetime_utc, end_datetime_utc, created_datetime_utc",
-        )
+        ).or(ACTIVE_STUDY_DATE_FILTER)
         .order("id", { ascending: false })
         .range(from, to)) as SupabaseQueryResult<StudySummary>,
   });
@@ -518,7 +514,7 @@ export default async function StudyVoteTimingPage({
   searchParams,
 }: StudyVoteTimingPageProps) {
   const [{ id }, params] = await Promise.all([routeParams, searchParams]);
-  const requestedStudyId = parseStudyIdParam(id);
+  const requestedStudyId = parseStudyId(id);
   if (requestedStudyId === null) {
     notFound();
   }
@@ -530,29 +526,61 @@ export default async function StudyVoteTimingPage({
     MAX_MIN_VOTES,
   );
 
-  const supabase = await createClient();
-  const studies = await getStudies(supabase);
-  const selectedStudy = studies.find((study) => study.id === requestedStudyId) ?? null;
-  if (selectedStudy === null) {
-    notFound();
-  }
+  const supabase = await createReportClient();
+  const [listedStudies, summary] = await Promise.all([
+    getStudies(supabase),
+    getStudyParticipantSummary(supabase, requestedStudyId, "timing"),
+  ]);
+  const studies = await includeRequestedReportStudies(supabase, listedStudies, [requestedStudyId], ACTIVE_STUDY_DATE_FILTER);
+  const selectedStudy = studies.find((study) => study.id === requestedStudyId);
+  if (!selectedStudy) notFound();
 
-  const mappings = await getStudyCaptionMappings(supabase, [requestedStudyId]);
-  const voteRows = await getVotesByStudyCaptionMappingId(
-    supabase,
-    [...new Set(mappings.map((mapping) => mapping.id))],
-  );
-  const uniqueProfileIds = [...new Set(voteRows.map((vote) => vote.profile_id))];
-  const profilesById = await getProfilesById(supabase, uniqueProfileIds);
-  const votesByStudyId = new Map<number, CaptionVoteRow[]>();
-  votesByStudyId.set(requestedStudyId, voteRows);
-
-  const reports = buildStudyVoteTimingReports({
-    studies: [selectedStudy],
-    votesByStudyId,
-    profilesById,
-    minVotes: minVotesResult.value,
+  const getFallbackVotes = async () => getStudyReportVotes(supabase, requestedStudyId, async () => {
+    const mappings = await getStudyCaptionMappings(supabase, [requestedStudyId]);
+    return getVotesByStudyCaptionMappingId(supabase, mappings.map((mapping) => mapping.id));
   });
+  let reports: StudyVoteTimingReport[];
+  if (summary) {
+    const studyStart = getEffectiveStudyStart(selectedStudy);
+    const start = toTimestampMs(studyStart.value);
+    if (start === null) throw new Error(`Unable to parse study start timestamp for study ${selectedStudy.id}.`);
+    const end = selectedStudy.end_datetime_utc === null ? null : toTimestampMs(selectedStudy.end_datetime_utc);
+    const included = summary.people.filter((person) => person.total_votes >= minVotesResult.value);
+    const userSummaries = included.flatMap((person) => {
+      if (!person.first_vote || !person.last_vote) return [];
+      const profile = summary.profilesById.get(person.profile_id);
+      return [{
+        profile_id: person.profile_id,
+        user_label: getProfileLabel(person.profile_id, profile),
+        email: profile?.email ?? null,
+        total_votes: person.total_votes,
+        first_vote_at_utc: person.first_vote,
+        last_vote_at_utc: person.last_vote,
+        voting_span_minutes: roundNumber((Date.parse(person.last_vote) - Date.parse(person.first_vote)) / MS_PER_MINUTE, 2),
+        median_minutes_between_votes: person.median_gap === null ? null : roundNumber(person.median_gap, 2),
+      }];
+    });
+    reports = [{
+      study: selectedStudy,
+      study_started_at_utc: studyStart.value,
+      study_start_source: studyStart.source,
+      study_duration_minutes: end === null ? null : roundNumber((end - start) / MS_PER_MINUTE, 2),
+      total_votes: summary.total_votes,
+      distinct_voters: summary.people.length,
+      included_voters: userSummaries.length,
+      excluded_voters: summary.people.length - userSummaries.length,
+      user_summaries: userSummaries,
+    }];
+  } else {
+    const voteRows = await getFallbackVotes();
+    const profilesById = await getProfilesById(supabase, [...new Set(voteRows.map((vote) => vote.profile_id))]);
+    reports = buildStudyVoteTimingReports({
+      studies: [selectedStudy],
+      votesByStudyId: new Map([[requestedStudyId, voteRows]]),
+      profilesById,
+      minVotes: minVotesResult.value,
+    });
+  }
   const selectedReport = reports[0] ?? null;
   const fastestUserSummary = selectedReport
     ? getFastestUserSummary(selectedReport.user_summaries)

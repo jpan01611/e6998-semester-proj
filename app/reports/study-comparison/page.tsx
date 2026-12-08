@@ -1,3 +1,4 @@
+import { ACTIVE_STUDY_DATE_FILTER } from "@/utils/study-semester";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { ReportNavigation } from "@/components/report-navigation";
@@ -11,7 +12,9 @@ import {
   isPositiveStudyVote,
 } from "@/utils/study-vote-events";
 import { mapReportQueries } from "@/utils/map-report-queries";
-import { createClient } from "@/utils/supabase/server";
+import { includeRequestedReportStudies } from "@/utils/report-study-selection";
+import { parseStudyId } from "@/utils/study-ids";
+import { createReportClient } from "@/utils/supabase/server";
 
 const QUERY_CHUNK_SIZE = 120;
 const MIN_QUERY_CHUNK_SIZE = 1;
@@ -104,12 +107,8 @@ const parseStudyIdParam = (rawValue: string | undefined): NumberParamParseResult
     return null;
   }
 
-  const parsed = Number.parseInt(rawValue, 10);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    return { value: 0, isValid: false };
-  }
-
-  return { value: parsed, isValid: true };
+  const id = parseStudyId(rawValue);
+  return { value: id ?? 0, isValid: id !== null };
 };
 
 const chunkArray = <T,>(items: T[], chunkSize: number): T[][] => {
@@ -366,7 +365,7 @@ const getStudies = async (supabase: SupabaseClient<Database>): Promise<StudySumm
         .from("studies")
         .select(
           "id, slug, description, start_datetime_utc, end_datetime_utc, created_datetime_utc",
-        )
+        ).or(ACTIVE_STUDY_DATE_FILTER)
         .order("id", { ascending: false })
         .limit(MAX_COMPARISON_STUDIES)
         .range(from, to)) as SupabaseQueryResult<StudySummary>,
@@ -604,27 +603,37 @@ export default async function StudyComparisonPage({
   const generatedAtUtc = new Date().toISOString();
   const hasExplicitStudyPair = Boolean(params.studyA || params.studyB);
 
-  const supabase = await createClient();
+  const supabase = await createReportClient();
   const requestedPair =
     rawStudyAResult?.isValid && rawStudyBResult?.isValid &&
     rawStudyAResult.value !== rawStudyBResult.value
       ? [rawStudyAResult.value, rawStudyBResult.value]
       : null;
-  const [studies, requestedMetrics] = await Promise.all([
+  const [listedStudies, requestedMetrics] = await Promise.all([
     getStudies(supabase),
     requestedPair ? getComparisonMetrics(supabase, requestedPair[0], requestedPair[1]) : null,
   ]);
+  const requestedStudyIds = [rawStudyAResult, rawStudyBResult].flatMap((result) =>
+    result?.isValid ? [result.value] : [],
+  );
+  const studies = await includeRequestedReportStudies(supabase, listedStudies, requestedStudyIds, ACTIVE_STUDY_DATE_FILTER);
   const showInactiveStudies = params.showInactive === "1";
-  const allMappings = showInactiveStudies || hasExplicitStudyPair
-    ? []
-    : await getStudyCaptionMappings(
-        supabase,
-        studies.map((study) => study.id),
-      );
-  const activeStudyIds =
-    showInactiveStudies || hasExplicitStudyPair
-      ? new Set<number>()
-      : await getStudiesWithVotes(supabase, studies, allMappings);
+  const needsActivityCheck = !showInactiveStudies && !hasExplicitStudyPair;
+  const studyIds = studies.map((study) => study.id);
+  const activity = needsActivityCheck
+    ? await supabase.rpc("lol_report_active_studies", { report_study_ids: studyIds })
+    : null;
+  if (activity?.error && activity.error.code !== "PGRST202") {
+    throw new Error(`Unable to check study activity: ${activity.error.message}`);
+  }
+  const allMappings = needsActivityCheck && !activity?.data
+    ? await getStudyCaptionMappings(supabase, studyIds)
+    : null;
+  const activeStudyIds = activity?.data
+    ? new Set(activity.data.map((row) => row.study_id))
+    : allMappings
+      ? await getStudiesWithVotes(supabase, studies, allMappings)
+      : new Set<number>();
   const selectableStudies = showInactiveStudies
     || hasExplicitStudyPair
     ? studies
@@ -694,9 +703,9 @@ export default async function StudyComparisonPage({
       studyMetricB = toStudyMetric(rowB, selectedStudyB);
       comparisonDelta = buildComparisonDelta(studyMetricA, studyMetricB, rowA.overlap_caption_count);
     } else {
-      const mappings = showInactiveStudies || hasExplicitStudyPair
-        ? await getStudyCaptionMappings(supabase, studyIds)
-        : allMappings.filter((mapping) => studyIds.includes(mapping.study_id));
+      const mappings = allMappings
+        ? allMappings.filter((mapping) => studyIds.includes(mapping.study_id))
+        : await getStudyCaptionMappings(supabase, studyIds);
       const mappingsByStudyId = new Map<number, StudyCaptionMappingRow[]>();
       for (const studyId of studyIds) {
         mappingsByStudyId.set(studyId, []);
@@ -817,7 +826,7 @@ export default async function StudyComparisonPage({
           </ReportLoadForm>
           <p className="app-muted text-xs">
             {showInactiveStudies || hasExplicitStudyPair
-              ? "All studies are shown. Detailed vote data is loaded only for the selected pair."
+              ? "The picker shows recent studies and any available studies requested in the link."
               : `Showing ${selectableStudies.length} studies with recorded votes. Inactive studies are hidden by default.`}
           </p>
           {explicitStudyAWasInvalid ? (

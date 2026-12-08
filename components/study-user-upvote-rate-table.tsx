@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+
+import { ReportPagination, useReportPagination } from "@/components/report-pagination";
 
 import { formatDurationFromMinutes } from "@/utils/format-duration";
 
@@ -182,9 +184,11 @@ export function StudyUserUpvoteRateTable({
   const [sortDirection, setSortDirection] =
     useState<SortDirection>(DEFAULT_SORT_DIRECTION);
 
-  const sortedRows = [...rows].sort((left, right) =>
-    compareUserUpvoteSummary(left, right, sortBy, sortDirection),
+  const sortedRows = useMemo(
+    () => [...rows].sort((left, right) => compareUserUpvoteSummary(left, right, sortBy, sortDirection)),
+    [rows, sortBy, sortDirection],
   );
+  const { visibleRows, controls } = useReportPagination(sortedRows, `${sortBy}:${sortDirection}`);
 
   const handleSort = (column: UserUpvoteSortKey) => {
     if (sortBy === column) {
@@ -218,39 +222,42 @@ export function StudyUserUpvoteRateTable({
   );
 
   return (
-    <div className="app-table-shell overflow-x-auto rounded-xl">
-      <table className="app-table min-w-full divide-y divide-slate-200/60 text-sm dark:divide-slate-700/60">
-        <thead>
-          <tr>
-            {renderSortableHeader("User", "user_label")}
-            {renderSortableHeader("Email", "email")}
-            {renderSortableHeader("Upvote %", "upvote_percentage")}
-            {renderSortableHeader("Upvotes", "upvotes")}
-            {renderSortableHeader("Downvotes", "downvotes")}
-            {renderSortableHeader("Total votes", "total_votes")}
-            {showMedianTimeToVote
-              ? renderSortableHeader("Median caption time", "median_time_to_vote_minutes")
-              : null}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-          {sortedRows.map((row) => (
-            <tr key={row.profile_id}>
-              <td className="px-3 py-2 font-medium">{row.user_label}</td>
-              <td className="px-3 py-2">{row.email ?? "n/a"}</td>
-              <td className="px-3 py-2">{formatPercent(row.upvote_percentage)}</td>
-              <td className="px-3 py-2">{row.upvotes.toLocaleString()}</td>
-              <td className="px-3 py-2">{row.downvotes.toLocaleString()}</td>
-              <td className="px-3 py-2">{row.total_votes.toLocaleString()}</td>
-              {showMedianTimeToVote ? (
-                <td className="px-3 py-2">
-                  {formatDurationFromMinutes(row.median_time_to_vote_minutes)}
-                </td>
-              ) : null}
+    <>
+      <ReportPagination {...controls} />
+      <div className="app-table-shell overflow-x-auto rounded-xl">
+        <table className="app-table min-w-full divide-y divide-slate-200/60 text-sm dark:divide-slate-700/60">
+          <thead>
+            <tr>
+              {renderSortableHeader("User", "user_label")}
+              {renderSortableHeader("Email", "email")}
+              {renderSortableHeader("Upvote %", "upvote_percentage")}
+              {renderSortableHeader("Upvotes", "upvotes")}
+              {renderSortableHeader("Downvotes", "downvotes")}
+              {renderSortableHeader("Total votes", "total_votes")}
+              {showMedianTimeToVote
+                ? renderSortableHeader("Median caption time", "median_time_to_vote_minutes")
+                : null}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+            {visibleRows.map((row) => (
+              <tr key={row.profile_id}>
+                <td className="px-3 py-2 font-medium">{row.user_label}</td>
+                <td className="px-3 py-2">{row.email ?? "n/a"}</td>
+                <td className="px-3 py-2">{formatPercent(row.upvote_percentage)}</td>
+                <td className="px-3 py-2">{row.upvotes.toLocaleString()}</td>
+                <td className="px-3 py-2">{row.downvotes.toLocaleString()}</td>
+                <td className="px-3 py-2">{row.total_votes.toLocaleString()}</td>
+                {showMedianTimeToVote ? (
+                  <td className="px-3 py-2">
+                    {formatDurationFromMinutes(row.median_time_to_vote_minutes)}
+                  </td>
+                ) : null}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

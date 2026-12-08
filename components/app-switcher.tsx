@@ -12,11 +12,9 @@ const APPS = [
 
 export function AppSwitcher() {
   const [isOpen, setIsOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setMounted(true);
     function handleClickOutside(event: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setIsOpen(false);
@@ -27,7 +25,7 @@ export function AppSwitcher() {
   }, []);
 
   const getAppUrl = (appId: string) => {
-    if (!mounted || typeof window === "undefined") return "#";
+    if (typeof window === "undefined") return "#";
     const host = window.location.hostname;
     const isLocal = host === "localhost" || host === "127.0.0.1";
     const isStaging = host.includes("almostcrackd.ai") || host.includes("slightlyhumorous.org");

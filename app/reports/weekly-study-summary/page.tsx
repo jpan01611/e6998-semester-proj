@@ -1,3 +1,4 @@
+import { ACTIVE_STUDY_DATE_FILTER } from "@/utils/study-semester";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { ReportNavigation } from "@/components/report-navigation";
@@ -11,7 +12,8 @@ import {
   isPositiveStudyVote,
 } from "@/utils/study-vote-events";
 import { mapReportQueries } from "@/utils/map-report-queries";
-import { createClient } from "@/utils/supabase/server";
+import { getStudyReportOverview } from "@/utils/study-report-overview";
+import { createReportClient } from "@/utils/supabase/server";
 
 const DEFAULT_STUDY_LIMIT = 8;
 const MAX_STUDY_LIMIT = 52;
@@ -173,7 +175,7 @@ const getStudies = async (
     .from("studies")
     .select(
       "id, slug, description, start_datetime_utc, end_datetime_utc, created_datetime_utc",
-    )
+    ).or(ACTIVE_STUDY_DATE_FILTER)
     .order("id", { ascending: false })
     .limit(limit);
 
@@ -303,34 +305,54 @@ export default async function WeeklyStudySummaryPage({
   );
   const generatedAtUtc = new Date().toISOString();
 
-  const supabase = await createClient();
+  const supabase = await createReportClient();
   const studies = await getStudies(supabase, studyLimitResult.value);
   const studyIds = studies.map((study) => study.id);
 
-  const mappings = await getStudyCaptionMappings(supabase, studyIds);
-  const mappingsByStudyId = new Map<number, StudyCaptionMappingRow[]>();
-  for (const studyId of studyIds) {
-    mappingsByStudyId.set(studyId, []);
-  }
-
-  for (const mapping of mappings) {
-    const bucket = mappingsByStudyId.get(mapping.study_id);
-    if (!bucket) {
-      continue;
+  const overview = await getStudyReportOverview(supabase, studyIds);
+  let studyMetrics: StudyMetric[];
+  if (overview) {
+    const overviewById = new Map(overview.map((row) => [row.study_id, row]));
+    studyMetrics = studies.map((study) => {
+      const row = overviewById.get(study.id);
+      const votes = row?.vote_count ?? 0;
+      const captions = row?.caption_count ?? 0;
+      const upvotes = row?.upvotes ?? 0;
+      return {
+        study,
+        caption_count: captions,
+        total_votes: votes,
+        upvotes,
+        weighted_score: votes === 0 ? 0 : roundScore(upvotes / votes),
+        votes_per_caption: captions === 0 ? 0 : roundScore(votes / captions),
+      };
+    });
+  } else {
+    const mappings = await getStudyCaptionMappings(supabase, studyIds);
+    const mappingsByStudyId = new Map<number, StudyCaptionMappingRow[]>();
+    for (const studyId of studyIds) {
+      mappingsByStudyId.set(studyId, []);
     }
 
-    bucket.push(mapping);
-  }
-  const voteSummaryByMappingId = await getVoteSummaryByMappingId(
-    supabase,
-    [...new Set(mappings.map((mapping) => mapping.id))],
-  );
+    for (const mapping of mappings) {
+      const bucket = mappingsByStudyId.get(mapping.study_id);
+      if (!bucket) {
+        continue;
+      }
 
-  const studyMetrics = await buildStudyMetrics({
-    studies,
-    mappingsByStudyId,
-    voteSummaryByMappingId,
-  });
+      bucket.push(mapping);
+    }
+    const voteSummaryByMappingId = await getVoteSummaryByMappingId(
+      supabase,
+      [...new Set(mappings.map((mapping) => mapping.id))],
+    );
+
+    studyMetrics = await buildStudyMetrics({
+      studies,
+      mappingsByStudyId,
+      voteSummaryByMappingId,
+    });
+  }
   const chartRows = [...studyMetrics].reverse().map((metric) => ({
     study_id: metric.study.id,
     study_label: getChartStudyLabel(metric.study),

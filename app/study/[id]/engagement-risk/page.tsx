@@ -1,3 +1,4 @@
+import { ACTIVE_STUDY_DATE_FILTER } from "@/utils/study-semester";
 import { notFound } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -5,6 +6,7 @@ import { ReportLoadForm } from "@/components/report-load-form";
 import { ReportNavigation } from "@/components/report-navigation";
 import { ReportIdentity } from "@/components/report-identity";
 import { ReportInsightBars } from "@/components/report-insight-bars";
+import { ReportDisclosure } from "@/components/report-disclosure";
 import { ReportInterpretation } from "@/components/report-interpretation";
 import {
   StudyEngagementRiskTable,
@@ -13,7 +15,11 @@ import {
 import type { Database, Tables } from "@/src/types/supabase";
 import { formatDurationFromMinutes } from "@/utils/format-duration";
 import { mapReportQueries } from "@/utils/map-report-queries";
-import { createClient } from "@/utils/supabase/server";
+import { getStudyParticipantSummary } from "@/utils/study-participant-summary";
+import { getStudyReportVotes } from "@/utils/study-report-events";
+import { parseStudyId } from "@/utils/study-ids";
+import { includeRequestedReportStudies } from "@/utils/report-study-selection";
+import { createReportClient } from "@/utils/supabase/server";
 import {
   getStudyVoteSign,
   type StudyCaptionVoteEventRow,
@@ -192,15 +198,6 @@ const parseBoundedInteger = (
   }
 
   return { value: parsed, isValid: true };
-};
-
-const parseStudyIdParam = (rawValue: string) => {
-  const parsed = Number.parseInt(rawValue, 10);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    return null;
-  }
-
-  return parsed;
 };
 
 const wait = (ms: number): Promise<void> =>
@@ -434,7 +431,7 @@ const getStudies = async (
         .from("studies")
         .select(
           "id, slug, description, start_datetime_utc, end_datetime_utc, created_datetime_utc",
-        )
+        ).or(ACTIVE_STUDY_DATE_FILTER)
         .order("id", { ascending: false })
         .range(from, to)) as SupabaseQueryResult<StudySummary>,
   });
@@ -869,7 +866,7 @@ export default async function StudyEngagementRiskPage({
   searchParams,
 }: StudyEngagementRiskPageProps) {
   const [{ id }, params] = await Promise.all([routeParams, searchParams]);
-  const requestedStudyId = parseStudyIdParam(id);
+  const requestedStudyId = parseStudyId(id);
   if (requestedStudyId === null) {
     notFound();
   }
@@ -882,24 +879,33 @@ export default async function StudyEngagementRiskPage({
   );
   const generatedAtUtc = new Date().toISOString();
 
-  const supabase = await createClient();
-  const studies = await getStudies(supabase);
-  const selectedStudy = studies.find((study) => study.id === requestedStudyId) ?? null;
-  if (selectedStudy === null) {
-    notFound();
-  }
-
-  const mappings = await getStudyCaptionMappings(supabase, [requestedStudyId]);
-  const uniqueCaptionIds = [...new Set(mappings.map((mapping) => mapping.caption_id))];
-  const [captionsById, voteRows] = await Promise.all([
-    getCaptionsById(supabase, uniqueCaptionIds),
-    getVotesByStudyCaptionMappingId(
-      supabase,
-      [...new Set(mappings.map((mapping) => mapping.id))],
-    ),
+  const supabase = await createReportClient();
+  const [listedStudies, summary] = await Promise.all([
+    getStudies(supabase),
+    getStudyParticipantSummary(supabase, requestedStudyId, "risk"),
   ]);
-  const uniqueProfileIds = [...new Set(voteRows.map((vote) => vote.profile_id))];
-  const profilesById = await getProfilesById(supabase, uniqueProfileIds);
+  const studies = await includeRequestedReportStudies(supabase, listedStudies, [requestedStudyId], ACTIVE_STUDY_DATE_FILTER);
+  const selectedStudy = studies.find((study) => study.id === requestedStudyId);
+  if (!selectedStudy) notFound();
+
+  let voteRows: CaptionVoteRow[];
+  let captionsById: Map<string, CaptionSummary>;
+  let profilesById: Map<string, ProfileSummary>;
+  if (summary) {
+    voteRows = summary.risk_votes.map(([id, caption_id, profile_id, vote_value, created_datetime_utc]) =>
+      ({ id, caption_id, profile_id, vote_value, created_datetime_utc }));
+    captionsById = new Map(summary.risk_captions.map((caption) => [caption.id, caption]));
+    profilesById = summary.profilesById;
+  } else {
+    const mappings = await getStudyCaptionMappings(supabase, [requestedStudyId]);
+    [captionsById, voteRows] = await Promise.all([
+      getCaptionsById(supabase, [...new Set(mappings.map((mapping) => mapping.caption_id))]),
+      getStudyReportVotes(supabase, requestedStudyId, () =>
+        getVotesByStudyCaptionMappingId(supabase, mappings.map((mapping) => mapping.id)),
+      ),
+    ]);
+    profilesById = await getProfilesById(supabase, [...new Set(voteRows.map((vote) => vote.profile_id))]);
+  }
   const report = buildStudyEngagementRiskReport({
     study: selectedStudy,
     captionsById,
@@ -1012,10 +1018,9 @@ export default async function StudyEngagementRiskPage({
           }))}
         />
 
-        <section className="grid gap-4 xl:grid-cols-[minmax(0,1.8fr)_minmax(320px,1fr)]">
-            <article className="app-card rounded-xl p-4">
-              <h2 className="text-lg font-semibold">Interpretation</h2>
-              <div className="app-muted mt-3 space-y-2 text-sm">
+        <section className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.8fr)_minmax(320px,1fr)]">
+            <ReportDisclosure title="Interpretation">
+              <div className="app-muted space-y-2 text-sm">
                 <p>
                   <span className="font-semibold text-foreground">Speed/read-load</span>: flags
                   people who move through high-character captions implausibly quickly or leave very
@@ -1038,7 +1043,7 @@ export default async function StudyEngagementRiskPage({
                   itself, but it helps when paired with speed or low consensus.
                 </p>
               </div>
-            </article>
+            </ReportDisclosure>
             <article className="app-card rounded-xl p-4">
               <h2 className="text-lg font-semibold">Highest Risk User</h2>
               {highestRiskUser ? (

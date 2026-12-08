@@ -8,8 +8,7 @@ export type StudyNewStyleUserSortKey =
   | "like_rate"
   | "median_time_to_next_caption_minutes"
   | "median_time_to_vote_minutes"
-  | "primary_input_method"
-  | "last_interaction_datetime_utc";
+  | "primary_input_method";
 
 type StudyNewStyleSortableUserRow = {
   user_label: string;
@@ -20,7 +19,6 @@ type StudyNewStyleSortableUserRow = {
   median_time_to_next_caption_minutes: number | null;
   median_time_to_vote_minutes: number | null;
   primary_input_method: string;
-  last_interaction_datetime_utc: string | null;
 };
 
 export const DEFAULT_STUDY_NEW_STYLE_USER_SORT_KEY: StudyNewStyleUserSortKey = "like_rate";
@@ -44,19 +42,6 @@ const compareNullableNumbers = (left: number | null, right: number | null) => {
 
   return compareNumbers(left, right);
 };
-
-const getDateTimeMs = (value: string | null) => {
-  if (value === null) {
-    return null;
-  }
-
-  const timestamp = Date.parse(value);
-
-  return Number.isFinite(timestamp) ? timestamp : null;
-};
-
-const compareNullableDateTimes = (left: string | null, right: string | null) =>
-  compareNullableNumbers(getDateTimeMs(left), getDateTimeMs(right));
 
 const applySortDirection = (comparison: number, direction: StudyNewStyleSortDirection) =>
   direction === "asc" ? comparison : -comparison;
@@ -127,12 +112,6 @@ const compareStudyNewStyleUserRows = <TRow extends StudyNewStyleSortableUserRow>
       break;
     case "primary_input_method":
       primary = compareStrings(left.primary_input_method, right.primary_input_method);
-      break;
-    case "last_interaction_datetime_utc":
-      primary = compareNullableDateTimes(
-        left.last_interaction_datetime_utc,
-        right.last_interaction_datetime_utc,
-      );
       break;
   }
 

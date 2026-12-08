@@ -1,3 +1,4 @@
+import { ACTIVE_STUDY_DATE_FILTER } from "@/utils/study-semester";
 import { notFound } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -9,7 +10,11 @@ import { ReportInterpretation } from "@/components/report-interpretation";
 import { StudyUserUpvoteRateTable } from "@/components/study-user-upvote-rate-table";
 import type { Database, Tables } from "@/src/types/supabase";
 import { mapReportQueries } from "@/utils/map-report-queries";
-import { createClient } from "@/utils/supabase/server";
+import { getStudyParticipantSummary } from "@/utils/study-participant-summary";
+import { getStudyReportVotes } from "@/utils/study-report-events";
+import { parseStudyId } from "@/utils/study-ids";
+import { includeRequestedReportStudies } from "@/utils/report-study-selection";
+import { createReportClient } from "@/utils/supabase/server";
 import {
   isPositiveStudyVote,
   type StudyCaptionVoteEventRow,
@@ -68,15 +73,6 @@ type StudyUserUpvoteRateReport = {
 };
 
 const roundNumber = (value: number, digits = 4) => Number(value.toFixed(digits));
-
-const parseStudyIdParam = (rawValue: string) => {
-  const parsed = Number.parseInt(rawValue, 10);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    return null;
-  }
-
-  return parsed;
-};
 
 const chunkArray = <T,>(items: T[], chunkSize: number): T[][] => {
   if (items.length === 0) {
@@ -280,7 +276,7 @@ const getStudies = async (
         .from("studies")
         .select(
           "id, slug, description, start_datetime_utc, end_datetime_utc, created_datetime_utc",
-        )
+        ).or(ACTIVE_STUDY_DATE_FILTER)
         .order("id", { ascending: false })
         .range(from, to)) as SupabaseQueryResult<StudySummary>,
   });
@@ -413,30 +409,47 @@ export default async function StudyUserUpvoteRatePage({
   params,
 }: StudyUserUpvoteRatePageProps) {
   const { id } = await params;
-  const requestedStudyId = parseStudyIdParam(id);
+  const requestedStudyId = parseStudyId(id);
   if (requestedStudyId === null) {
     notFound();
   }
 
-  const supabase = await createClient();
-  const studies = await getStudies(supabase);
-  const selectedStudy = studies.find((study) => study.id === requestedStudyId) ?? null;
-  if (selectedStudy === null) {
-    notFound();
-  }
+  const supabase = await createReportClient();
+  const [listedStudies, summary] = await Promise.all([
+    getStudies(supabase),
+    getStudyParticipantSummary(supabase, requestedStudyId, "upvote"),
+  ]);
+  const studies = await includeRequestedReportStudies(supabase, listedStudies, [requestedStudyId], ACTIVE_STUDY_DATE_FILTER);
+  const selectedStudy = studies.find((study) => study.id === requestedStudyId);
+  if (!selectedStudy) notFound();
 
-  const mappings = await getStudyCaptionMappings(supabase, [requestedStudyId]);
-  const voteRows = await getVotesByStudyCaptionMappingId(
-    supabase,
-    [...new Set(mappings.map((mapping) => mapping.id))],
-  );
-  const uniqueProfileIds = [...new Set(voteRows.map((vote) => vote.profile_id))];
-  const profilesById = await getProfilesById(supabase, uniqueProfileIds);
-  const report = buildStudyUserUpvoteRateReport({
-    study: selectedStudy,
-    voteRows,
-    profilesById,
+  const getFallbackVotes = async () => getStudyReportVotes(supabase, requestedStudyId, async () => {
+    const mappings = await getStudyCaptionMappings(supabase, [requestedStudyId]);
+    return getVotesByStudyCaptionMappingId(supabase, mappings.map((mapping) => mapping.id));
   });
+  const voteRows = summary ? [] : await getFallbackVotes();
+  const profilesById = summary?.profilesById ??
+    await getProfilesById(supabase, [...new Set(voteRows.map((vote) => vote.profile_id))]);
+  const report: StudyUserUpvoteRateReport = summary ? {
+    study: selectedStudy,
+    total_votes: summary.total_votes,
+    total_upvotes: summary.upvotes,
+    distinct_voters: summary.distinct_voters,
+    weighted_upvote_percentage: summary.total_votes === 0 ? 0 : roundNumber(summary.upvotes / summary.total_votes),
+    user_summaries: summary.people.map((person) => {
+      const profile = profilesById.get(person.profile_id);
+      return {
+        profile_id: person.profile_id,
+        user_label: getProfileLabel(person.profile_id, profile),
+        email: profile?.email ?? null,
+        total_votes: person.total_votes,
+        upvotes: person.upvotes,
+        downvotes: person.total_votes - person.upvotes,
+        upvote_percentage: roundNumber(person.upvotes / person.total_votes),
+      };
+    }),
+  } : buildStudyUserUpvoteRateReport({ study: selectedStudy, voteRows, profilesById });
+
   const topUserSummary = getTopUserUpvoteSummary(report.user_summaries);
 
   return (

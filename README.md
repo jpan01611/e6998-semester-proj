@@ -7,21 +7,23 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Getting Started
 
-First, run the development server:
+Run the development server to refresh the browser when you save a source edit:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+If you run the app from WSL and edit a checkout under `/mnt/c` in a Windows IDE,
+use polling so edits on the mounted drive are detected:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+nvm use 24
+npm run dev:wsl
+```
+
+Open [http://localhost:3007](http://localhost:3007) and leave the dev server
+running while you edit. Use `npm run build` and `npm run start` when testing the
+production build.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
@@ -69,13 +71,24 @@ Required Amplify environment variables:
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` or `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 - `NEXT_PUBLIC_GOOGLE_CLIENT_ID`
 
-## Study Comparison database setup
+## Semester reports
 
-Apply [the Study Comparison migration](supabase/migrations/20261130000000_study_comparison_metrics.sql)
-to the Supabase database used by the app before testing comparison latency.
-The migration adds indexes and a function that computes both studies' vote,
-caption, and overlap metrics in one call under the signed-in user's RLS
-policies. Environments without the function fall back to the paginated queries.
+The Dashboard previews the latest Fall 2026 study. Study Detail shows vote,
+caption, and participant data for one study. Study Participants combines users
+across the semester, and Past Semesters lists older studies. Fall 2026 runs
+September 1 through December 31 in New York time.
+
+In Study Participants, turn on **Likely cheaters** to review study-level signals.
+One to four flags appear in lemon yellow. Five or more appear in red. Expand a
+participant to see the evidence and the consecutive streak. Undergraduate status
+shows Current, Former, Never, or Unknown based on `profiles.undergraduate_status`.
+
+## Database setup
+
+Apply the SQL files in [supabase/migrations](supabase/migrations) in filename
+order. The latest migration adds the semester-wide participant summary.
+The separate study questionnaire supplies undergraduate status when that field
+is collected and written to Supabase.
 
 ## Performance test
 
@@ -93,6 +106,20 @@ response budget is 1 second for explicit pairs and 5 seconds for the default
 landing request. Set `TEST_BASE_URL` to override the server and
 `TEST_STUDY_A` and `TEST_STUDY_B` to pick the starting pair. Set both
 `TEST_NEXT_STUDY_A` and `TEST_NEXT_STUDY_B` to time a different pair in the same run.
+Set `TEST_REPORT_STUDY_ID` to a large active study ID to check report loads against
+the five-second initial-load budget. Set
+`TEST_NEXT_REPORT_STUDY_ID` to a different large study to check the three-second
+study-switch response budget. Optional `TEST_SELECTED_PROFILE_ID` and
+`TEST_PROFILE_SEARCH_QUERY` check the one-second response budget for selecting
+or searching for a user. Use a production build for representative timings.
+The HTTP tests measure the full server response. Time the equivalent UI actions
+in a browser to include rendering and interaction latency.
+
+The local filter benchmark uses no credentials:
+
+```sh
+node --test tests/study-user-filters.test.mjs
+```
 
 Optional:
 

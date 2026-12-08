@@ -1,14 +1,10 @@
 import { TopNavbarClient } from "@/components/top-navbar-client";
-import { createClient } from "@/utils/supabase/server";
+import { getCurrentReportUser } from "@/utils/supabase/server";
 
 export async function TopNavbar() {
   let user = null;
   try {
-    const supabase = await createClient();
-    const {
-      data: { user: fetchedUser },
-    } = await supabase.auth.getUser();
-    user = fetchedUser;
+    user = await getCurrentReportUser();
   } catch (error) {
     console.error("TopNavbar: Failed to fetch user session from Supabase", error);
   }

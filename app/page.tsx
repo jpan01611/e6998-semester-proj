@@ -1,3 +1,4 @@
+import { ACTIVE_STUDY_DATE_FILTER, ACTIVE_STUDY_SEMESTER } from "@/utils/study-semester";
 import { TopNavbar } from "@/components/top-navbar";
 import { ReportNavigation } from "@/components/report-navigation";
 import { ReportIdentity } from "@/components/report-identity";
@@ -6,10 +7,10 @@ import {
   WeeklyStudySummaryCharts,
   type WeeklyStudyChartRow,
 } from "@/components/weekly-study-summary-charts";
-import { createClient } from "@/utils/supabase/server";
+import { getStudyReportOverview } from "@/utils/study-report-overview";
+import { createReportClient } from "@/utils/supabase/server";
 import Link from "next/link";
 
-const NEW_STYLE_MIN_STUDY_ID = 7;
 const DASHBOARD_STUDY_LOOKBACK = 8;
 
 type DashboardStudy = {
@@ -30,7 +31,7 @@ const getStudyLabel = (study: DashboardStudy) =>
   study.slug ? `${study.id} - ${study.slug}` : study.description ? `${study.id} - ${study.description}` : `Study ${study.id}`;
 
 const getStudyActivity = async (
-  supabase: Awaited<ReturnType<typeof createClient>>,
+  supabase: Awaited<ReturnType<typeof createReportClient>>,
   studyId: number,
 ): Promise<StudyActivity> => {
   const { data: mappings, error: mappingError } = await supabase
@@ -76,10 +77,10 @@ const getStudyActivity = async (
 };
 
 export default async function Home() {
-  const supabase = await createClient();
+  const supabase = await createReportClient();
   const { data: studies, error: studiesError } = await supabase
     .from("studies")
-    .select("id, slug, description")
+    .select("id, slug, description").or(ACTIVE_STUDY_DATE_FILTER)
     .order("id", { ascending: false })
     .limit(DASHBOARD_STUDY_LOOKBACK);
 
@@ -89,17 +90,19 @@ export default async function Home() {
 
   const latestStudy = studies?.[0] ?? null;
   const latestStudyId = latestStudy?.id ?? null;
-  const latestNewStyleStudy = studies?.find((study) => study.id >= NEW_STYLE_MIN_STUDY_ID) ?? null;
-  const latestNewStyleStudyId = latestNewStyleStudy?.id ?? null;
-  const studyActivityEntries = await Promise.all(
-    (studies ?? []).map(async (study) => [study.id, await getStudyActivity(supabase, study.id)] as const),
-  );
-  const studyActivityById = new Map(studyActivityEntries);
+  const overview = await getStudyReportOverview(supabase, (studies ?? []).map((study) => study.id), true);
+  const studyActivityById = overview
+    ? new Map(overview.map((row) => [row.study_id, {
+        captionCount: row.mapping_count,
+        navigationEvents: row.navigation_count,
+        voteEvents: row.vote_count,
+        upvotes: row.upvotes,
+        participantCount: row.participant_count,
+      }]))
+    : new Map(await Promise.all(
+        (studies ?? []).map(async (study) => [study.id, await getStudyActivity(supabase, study.id)] as const),
+      ));
   const latestStudyActivity = latestStudyId ? studyActivityById.get(latestStudyId) : null;
-  const latestActiveStudy = (studies ?? []).find((study) => {
-    const activity = studyActivityById.get(study.id);
-    return activity && (activity.navigationEvents > 0 || activity.voteEvents > 0);
-  });
   const chartRows: WeeklyStudyChartRow[] = (studies ?? []).map((study) => {
     const activity = studyActivityById.get(study.id);
     const totalVotes = activity?.voteEvents ?? 0;
@@ -122,10 +125,11 @@ export default async function Home() {
           <ReportIdentity />
 
           <div className="mt-6">
-            <ReportNavigation currentStudyId={latestNewStyleStudyId} activeHref="/" />
+            <ReportNavigation currentStudyId={latestStudyId} activeHref="/" />
           </div>
 
           <h1 className="mt-6 text-3xl font-semibold">Dashboard</h1>
+          <p className="app-muted mt-1 text-sm">{ACTIVE_STUDY_SEMESTER.label}</p>
 
           {latestStudy && latestStudyActivity ? (
             <div className="mt-3">
@@ -163,7 +167,7 @@ export default async function Home() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <p className="app-kicker text-xs font-semibold uppercase tracking-wide">
-                    Study readiness
+                    Latest study preview
                   </p>
                   <h2 className="mt-1 text-lg font-semibold">{getStudyLabel(latestStudy)}</h2>
                 </div>
@@ -190,14 +194,12 @@ export default async function Home() {
                 <div><dt className="app-muted">Votes</dt><dd className="mt-1 font-semibold">{latestStudyActivity.voteEvents.toLocaleString()}</dd></div>
                 <div><dt className="app-muted">Participants</dt><dd className="mt-1 font-semibold">{latestStudyActivity.participantCount.toLocaleString()}</dd></div>
               </dl>
-              {latestActiveStudy && latestActiveStudy.id !== latestStudyId ? (
-                <Link
-                  href={`/study/${latestActiveStudy.id}/new-style-report`}
-                  className="app-button mt-4 inline-flex rounded-lg px-3 py-2 text-sm font-medium transition"
-                >
-                  Open latest study with activity
-                </Link>
-              ) : null}
+              <Link
+                className="app-button mt-4 inline-flex rounded-lg px-3 py-2 text-sm"
+                href={`/study/${latestStudy.id}/study-detail`}
+              >
+                Open study detail
+              </Link>
             </section>
           ) : null}
 
@@ -210,7 +212,7 @@ export default async function Home() {
           </div>
 
           <div className="mt-6">
-            {latestNewStyleStudyId ? (
+            {latestStudyId ? (
               <Link
                 href="/reports/weekly-study-summary"
                 className="app-button app-button-primary mx-auto flex min-h-12 max-w-sm items-center justify-center rounded-xl px-5 py-3 text-center text-xl font-semibold tracking-tight transition sm:text-2xl"

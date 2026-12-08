@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+
+import { ReportPagination, useReportPagination } from "@/components/report-pagination";
 
 import { formatDurationFromMinutes } from "@/utils/format-duration";
 
@@ -226,9 +228,11 @@ export function StudyEngagementRiskTable({ rows }: StudyEngagementRiskTableProps
   const [sortBy, setSortBy] = useState<StudyEngagementRiskSortKey>(DEFAULT_SORT_KEY);
   const [sortDirection, setSortDirection] = useState<SortDirection>(DEFAULT_SORT_DIRECTION);
 
-  const sortedRows = [...rows].sort((left, right) =>
-    compareStudyEngagementRiskSummary(left, right, sortBy, sortDirection),
+  const sortedRows = useMemo(
+    () => [...rows].sort((left, right) => compareStudyEngagementRiskSummary(left, right, sortBy, sortDirection)),
+    [rows, sortBy, sortDirection],
   );
+  const { visibleRows, controls } = useReportPagination(sortedRows, `${sortBy}:${sortDirection}`);
 
   const handleSort = (column: StudyEngagementRiskSortKey) => {
     if (sortBy === column) {
@@ -262,62 +266,65 @@ export function StudyEngagementRiskTable({ rows }: StudyEngagementRiskTableProps
   );
 
   return (
-    <div className="app-table-shell overflow-x-auto rounded-xl">
-      <table className="app-table min-w-full divide-y divide-slate-200/60 text-sm dark:divide-slate-700/60">
-        <thead>
-          <tr>
-            {renderSortableHeader("Risk", "risk_score")}
-            {renderSortableHeader("Drivers", "risk_drivers")}
-            {renderSortableHeader("User", "user_label")}
-            {renderSortableHeader("Email", "email")}
-            {renderSortableHeader("Votes", "total_votes")}
-            {renderSortableHeader("Consensus agree", "consensus_agreement_rate")}
-            {renderSortableHeader("Median gap", "median_minutes_between_votes")}
-            {renderSortableHeader("Chars / min", "characters_per_minute")}
-            {renderSortableHeader("Upvote %", "upvote_percentage")}
-            {renderSortableHeader("Switch rate", "switch_rate")}
-            {renderSortableHeader("Longest run", "longest_same_vote_run")}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-          {sortedRows.map((row) => (
-            <tr key={row.profile_id}>
-              <td className="px-3 py-2 align-top">
-                <div className="space-y-1">
-                  <span
-                    className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${getRiskBadgeClassName(row.risk_level)}`}
-                  >
-                    {row.risk_level.toUpperCase()}
-                  </span>
-                  <p className="font-semibold">{row.risk_score.toFixed(1)}</p>
-                </div>
-              </td>
-              <td className="px-3 py-2 align-top">{row.risk_drivers}</td>
-              <td className="px-3 py-2 align-top font-medium">{row.user_label}</td>
-              <td className="px-3 py-2 align-top">{row.email ?? "n/a"}</td>
-              <td className="px-3 py-2 align-top">{row.total_votes.toLocaleString()}</td>
-              <td className="px-3 py-2 align-top">
-                <div>{formatPercent(row.consensus_agreement_rate)}</div>
-                <div className="app-muted text-xs">
-                  {row.comparable_consensus_votes.toLocaleString()} compared
-                </div>
-              </td>
-              <td className="px-3 py-2 align-top">
-                {formatDurationFromMinutes(row.median_minutes_between_votes)}
-              </td>
-              <td className="px-3 py-2 align-top">
-                <div>{formatCharsPerMinute(row.characters_per_minute)}</div>
-                <div className="app-muted text-xs">
-                  {row.total_caption_characters.toLocaleString()} chars
-                </div>
-              </td>
-              <td className="px-3 py-2 align-top">{formatPercent(row.upvote_percentage)}</td>
-              <td className="px-3 py-2 align-top">{formatPercent(row.switch_rate)}</td>
-              <td className="px-3 py-2 align-top">{row.longest_same_vote_run.toLocaleString()}</td>
+    <>
+      <ReportPagination {...controls} />
+      <div className="app-table-shell overflow-x-auto rounded-xl">
+        <table className="app-table min-w-full divide-y divide-slate-200/60 text-sm dark:divide-slate-700/60">
+          <thead>
+            <tr>
+              {renderSortableHeader("Risk", "risk_score")}
+              {renderSortableHeader("Drivers", "risk_drivers")}
+              {renderSortableHeader("User", "user_label")}
+              {renderSortableHeader("Email", "email")}
+              {renderSortableHeader("Votes", "total_votes")}
+              {renderSortableHeader("Consensus agree", "consensus_agreement_rate")}
+              {renderSortableHeader("Median gap", "median_minutes_between_votes")}
+              {renderSortableHeader("Chars / min", "characters_per_minute")}
+              {renderSortableHeader("Upvote %", "upvote_percentage")}
+              {renderSortableHeader("Switch rate", "switch_rate")}
+              {renderSortableHeader("Longest run", "longest_same_vote_run")}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+            {visibleRows.map((row) => (
+              <tr key={row.profile_id}>
+                <td className="px-3 py-2 align-top">
+                  <div className="space-y-1">
+                    <span
+                      className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${getRiskBadgeClassName(row.risk_level)}`}
+                    >
+                      {row.risk_level.toUpperCase()}
+                    </span>
+                    <p className="font-semibold">{row.risk_score.toFixed(1)}</p>
+                  </div>
+                </td>
+                <td className="px-3 py-2 align-top">{row.risk_drivers}</td>
+                <td className="px-3 py-2 align-top font-medium">{row.user_label}</td>
+                <td className="px-3 py-2 align-top">{row.email ?? "n/a"}</td>
+                <td className="px-3 py-2 align-top">{row.total_votes.toLocaleString()}</td>
+                <td className="px-3 py-2 align-top">
+                  <div>{formatPercent(row.consensus_agreement_rate)}</div>
+                  <div className="app-muted text-xs">
+                    {row.comparable_consensus_votes.toLocaleString()} compared
+                  </div>
+                </td>
+                <td className="px-3 py-2 align-top">
+                  {formatDurationFromMinutes(row.median_minutes_between_votes)}
+                </td>
+                <td className="px-3 py-2 align-top">
+                  <div>{formatCharsPerMinute(row.characters_per_minute)}</div>
+                  <div className="app-muted text-xs">
+                    {row.total_caption_characters.toLocaleString()} chars
+                  </div>
+                </td>
+                <td className="px-3 py-2 align-top">{formatPercent(row.upvote_percentage)}</td>
+                <td className="px-3 py-2 align-top">{formatPercent(row.switch_rate)}</td>
+                <td className="px-3 py-2 align-top">{row.longest_same_vote_run.toLocaleString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

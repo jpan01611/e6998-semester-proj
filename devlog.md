@@ -75,3 +75,9 @@ been recorded.
 - Study Comparison now directs analysts to inspect overlap, vote volume, and participant coverage before acting on differences. It cautions that the comparison is descriptive and cannot establish causation.
 - Weekly Summary highlights a low-evidence study when one is present; otherwise, it points analysts to the study with the most votes and recommends comparisons with similar caption and participant coverage. Vote-count cues are decision aids, not validated statistical readiness thresholds.
 - **Validation:** Production build and targeted ESLint passed after the feedback UI was removed. The next review should test whether analysts find the recommended actions useful and calibrate the simple evidence cues against real study workflows.
+
+## Iteration 4
+
+- Focused the report on instructors, TAs, and PMs reviewing Fall 2026. Merged Latest Study into Study Detail and added a Past Semesters archive.
+- Added Study Participants with sortable timing, like-rate, and undergraduate status columns. Its review toggle shows per-study flags and streaks, with lemon yellow for one to four flags and red for five or more. Study Detail retains a separate, sortable user table for the selected study.
+- Moved report summaries into Supabase, paginated large tables, and added WSL hot refresh. Live performance targets still need authenticated timing.
