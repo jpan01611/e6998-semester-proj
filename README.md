@@ -73,23 +73,29 @@ Required Amplify environment variables:
 
 ## Semester reports
 
-The Dashboard previews the latest Fall 2026 study with recorded participation. Study Detail shows vote,
-caption, and participant data for one study. Study Participants combines users
-across the semester, and Past Semesters lists older studies. Fall 2026 runs
-September 1 through December 31 in New York time. Active reports include any study
-with at least one recorded navigation or vote event, including incomplete participation.
+The Dashboard previews the latest Fall 2026 study with recorded participation.
+Study Detail shows vote, caption, and participant data for one study. Study
+Participants combines users across the semester, and Past Semesters lists older
+studies. A shared top bar keeps report search, theme, and account controls available
+across tabs.
 
-In Study Participants, turn on **Likely cheaters** to review study-level signals.
-Flags below 30% of the studies a participant joined appear in lemon yellow.
-Flags at 30% or above appear in red. Expand a participant to see every active
-study with recorded participation, including studies they missed, and compare
-their metrics with study averages. Undergraduate status
-shows Current, Former, Never, or Unknown based on `profiles.undergraduate_status`.
+Fall 2026 runs September 1 through December 31 in New York time. An active study
+appears once it has a recorded navigation event or vote, even if nobody finished.
+Expand a participant to compare their like rate and median times with the averages
+for each eligible study. Missed studies show **No recorded participation**
+alongside the study averages.
+
+Turn on **Likely cheaters** to review study-level signals. Flagged participants
+appear in lemon yellow below 30% of studies joined and red at 30% or above.
+Expanded rows show the flagged count, percentage of studies joined, and longest
+consecutive streak above the study comparisons. Partial participation counts as
+joining. Undergraduate status shows Current, Former, Never, or Unknown.
 
 ## Database setup
 
 Apply the SQL files in [supabase/migrations](supabase/migrations) in filename
-order. The participation catalog migration supplies the active study list for the reports.
+order. The active reports use the list supplied by the
+[participation catalog migration](supabase/migrations/20261208000000_participating_study_catalog.sql).
 The separate study questionnaire supplies undergraduate status when that field
 is collected and written to Supabase.
 
