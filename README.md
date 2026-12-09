@@ -85,10 +85,11 @@ Expand a participant to compare their like rate and median times with the averag
 for each eligible study. Missed studies show **No recorded participation**
 alongside the study averages.
 
-Turn on **Likely cheaters** to review study-level signals. Flagged participants
-appear in lemon yellow below 30% of studies joined and red at 30% or above.
-Expanded rows show the flagged count, percentage of studies joined, and longest
-consecutive streak above the study comparisons. Partial participation counts as
+Turn on **Find Likely Cheaters** to review study-level signals. The summary
+counts matching participants in red **Across Studies** at 30% or above and lemon
+yellow **Occasional** below 30%. The table starts with Across Studies and
+expanded rows show the flagged count, percentage of studies joined, longest
+consecutive streak, and flagged studies. Partial participation counts as
 joining. Undergraduate status shows Current, Former, Never, or Unknown.
 
 ## Database setup

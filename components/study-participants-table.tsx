@@ -43,10 +43,16 @@ function compareSortValues(a: string | number | null, b: string | number | null,
   return direction === "asc" ? order : -order;
 }
 
-export function StudyParticipantsTable({ report }: { report: SemesterParticipantData }) {
+export function StudyParticipantsTable({ report, semesterLabel }: {
+  report: SemesterParticipantData;
+  semesterLabel: string;
+}) {
   const [search, setSearch] = useState("");
   const [reviewOnly, setReviewOnly] = useState(false);
-  const [sort, setSort] = useState<{ column: SortColumn; direction: SortDirection } | null>(null);
+  const [participantSort, setParticipantSort] = useState<{ column: SortColumn; direction: SortDirection } | null>(null);
+  const [reviewSort, setReviewSort] = useState<typeof participantSort>(null);
+  const sort = reviewOnly ? reviewSort : participantSort;
+  const setSort = reviewOnly ? setReviewSort : setParticipantSort;
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const studyAverages = useMemo(() => getStudyParticipantAverages(
     report.participants
@@ -73,40 +79,80 @@ export function StudyParticipantsTable({ report }: { report: SemesterParticipant
     });
   }, [report]);
   const sorted = useMemo(() => [...indexed].sort((a, b) => {
+    const categoryOrder = reviewOnly && !sort ? Number(b.isAcrossStudies) - Number(a.isAcrossStudies) : 0;
     const primary = sort
       ? compareSortValues(a[sort.column], b[sort.column], sort.direction)
       : b.flaggedCount - a.flaggedCount;
-    return primary || a.name.localeCompare(b.name) || a.profile_id.localeCompare(b.profile_id);
-  }), [indexed, sort]);
+    return categoryOrder || primary || a.name.localeCompare(b.name) || a.profile_id.localeCompare(b.profile_id);
+  }), [indexed, reviewOnly, sort]);
   const query = search.trim().toLowerCase();
   const matches = sorted.filter((row) =>
     (!reviewOnly || row.flaggedCount > 0) && `${row.name} ${row.email ?? ""}`.toLowerCase().includes(query));
+  const acrossStudiesCount = reviewOnly ? matches.filter((row) => row.isAcrossStudies).length : 0;
   const { visibleRows, controls } = useReportPagination(matches, `${query}:${reviewOnly}:${sort?.column}:${sort?.direction}`);
 
   return (
     <>
-      <p className="app-muted text-sm">
-        A study is flagged when like rate is above 95% or below 5% and median time to the next
-        caption is at most one second. Turn on Likely cheaters to review flags.
-        Yellow marks flags in fewer than {ACROSS_STUDIES_THRESHOLD}% of studies joined.
-        Red marks flags in {ACROSS_STUDIES_THRESHOLD}% or more.
-      </p>
+      <header>
+        <h1 className="text-2xl font-semibold">{reviewOnly ? "Participants - Likely Cheaters" : "Study participants"}</h1>
+        <p className="app-muted mt-1 text-sm">{semesterLabel}</p>
+      </header>
+      {reviewOnly ? (
+        <section aria-labelledby="study-flag-rule"
+          className="app-card flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl px-4 py-3">
+          <div className="min-w-0 flex-1 basis-64 space-y-1">
+            <h2 id="study-flag-rule" className="text-sm font-semibold">What flags a single study?</h2>
+            <p className="app-muted text-xs">
+              A participant is flagged for a study if their like rate is below 5% or above 95%
+              {" "}<strong>and</strong> their median time to the next caption is 1 second or less.
+            </p>
+          </div>
+          <dl className="grid w-full grid-cols-2 gap-2 sm:w-auto">
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 dark:border-red-900 dark:bg-red-950/60">
+              <dt className="text-xs font-semibold text-red-900 dark:text-red-200">Across Studies</dt>
+              <dd className="flex flex-wrap items-baseline gap-x-2">
+                <span className="text-lg font-semibold tabular-nums">{acrossStudiesCount.toLocaleString()}</span>
+                <span className="app-muted text-xs">≥{ACROSS_STUDIES_THRESHOLD}% flagged</span>
+              </dd>
+            </div>
+            <div className="rounded-lg border border-yellow-200 bg-yellow-50 px-3 py-1.5 dark:border-yellow-800 dark:bg-yellow-950/50">
+              <dt className="text-xs font-semibold text-yellow-900 dark:text-yellow-200">Occasional</dt>
+              <dd className="flex flex-wrap items-baseline gap-x-2">
+                <span className="text-lg font-semibold tabular-nums">{(matches.length - acrossStudiesCount).toLocaleString()}</span>
+                <span className="app-muted text-xs">&lt;{ACROSS_STUDIES_THRESHOLD}% flagged</span>
+              </dd>
+            </div>
+          </dl>
+        </section>
+      ) : null}
       <div className="flex flex-wrap items-end gap-3">
         <label className="app-muted space-y-1 text-sm">
           <span className="block">Find a participant</span>
           <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
             placeholder="Name or email" className="app-input h-9 max-w-full rounded-lg px-3" />
         </label>
-        <button type="button" aria-pressed={reviewOnly} onClick={() => setReviewOnly((value) => !value)}
+        <button type="button" aria-pressed={reviewOnly} onClick={() => {
+          setReviewSort(null);
+          setReviewOnly(!reviewOnly);
+        }}
           className="app-button rounded-lg px-3 py-2 text-sm aria-pressed:border-amber-500 aria-pressed:bg-amber-100 dark:aria-pressed:bg-amber-950">
-          Likely cheaters
+          Find Likely Cheaters
         </button>
         <p role="status" className="app-muted text-sm">{matches.length.toLocaleString()} participants</p>
       </div>
-      <p className="app-muted text-sm">
-        Semester like rate pools captions across studies. Timing columns show the median of each participant’s study medians.
-      </p>
-      <ReportPagination {...controls} />
+      <div className="flex flex-wrap items-center gap-3 empty:hidden">
+        {reviewOnly ? (
+          <button
+            type="button"
+            aria-pressed={reviewSort === null}
+            onClick={() => setReviewSort(null)}
+            className="app-button rounded-md px-2.5 py-1 text-xs font-medium aria-pressed:border-amber-500"
+          >
+            sort in categories
+          </button>
+        ) : null}
+        <ReportPagination {...controls} />
+      </div>
       {visibleRows.length ? (
         <div className="app-table-shell overflow-x-auto rounded-xl">
           <table className="app-table w-full min-w-[42rem] text-left text-sm">
@@ -150,7 +196,7 @@ export function StudyParticipantsTable({ report }: { report: SemesterParticipant
                         </button>
                         {reviewOnly ? (
                           <p className="mt-1 text-xs font-semibold">
-                            {row.isAcrossStudies ? "⚠ Across studies" : "Occasional"}
+                            {row.isAcrossStudies ? "⚠ Across Studies" : "Occasional"}
                           </p>
                         ) : null}
                       </td>
@@ -170,13 +216,10 @@ export function StudyParticipantsTable({ report }: { report: SemesterParticipant
                             </p>
                           ) : null}
                           {row.email ? <p className="app-muted mb-2 break-all">{row.email}</p> : null}
-                          <p className="app-muted mb-3 text-xs">
-                            Study averages give each participant equal weight. Timing averages use participant medians.
-                            A dash means the metric was unavailable.
-                          </p>
                           <ul className="grid gap-3 xl:grid-cols-2">
-                            {report.studies.map((study) => {
+                            {report.studies.flatMap((study) => {
                               const activity = row.byStudy.get(study.id);
+                              if (reviewOnly && (!activity || !isFlaggedStudy(activity))) return [];
                               const [averageRate, averageNext, averageLike] = studyAverages.get(study.id) ?? [null, null, null];
                               const studyName = study.slug || study.description || `Study ${study.id}`;
                               const metrics = [
@@ -191,7 +234,7 @@ export function StudyParticipantsTable({ report }: { report: SemesterParticipant
                                       {studyName}
                                       {!activity ? (
                                         <span className="app-muted ml-2 text-xs font-normal">No recorded participation</span>
-                                      ) : reviewOnly && isFlaggedStudy(activity) ? (
+                                      ) : reviewOnly ? (
                                         <span className="ml-2 text-xs">Flagged</span>
                                       ) : null}
                                     </caption>

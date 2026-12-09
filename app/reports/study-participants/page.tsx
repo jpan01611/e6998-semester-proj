@@ -42,12 +42,14 @@ export default async function StudyParticipantsPage() {
           currentStudyId={report?.latestStudyId ?? null}
           activeHref="/reports/study-participants"
         />
-        <header>
-          <h1 className="text-2xl font-semibold">Study participants</h1>
-          <p className="app-muted mt-1 text-sm">{ACTIVE_STUDY_SEMESTER.label}</p>
-        </header>
-        {report ? <StudyParticipantsTable report={report} /> : (
-          <p className="app-muted text-sm">Apply the semester participants migration in Supabase to load this report.</p>
+        {report ? <StudyParticipantsTable report={report} semesterLabel={ACTIVE_STUDY_SEMESTER.label} /> : (
+          <>
+            <header>
+              <h1 className="text-2xl font-semibold">Study participants</h1>
+              <p className="app-muted mt-1 text-sm">{ACTIVE_STUDY_SEMESTER.label}</p>
+            </header>
+            <p className="app-muted text-sm">Apply the semester participants migration in Supabase to load this report.</p>
+          </>
         )}
       </section>
     </main>
